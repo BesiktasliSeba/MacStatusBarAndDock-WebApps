@@ -11,6 +11,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         JITController.shared.startBackgroundAudioIfNeeded()
+        if SharedEngineConfig.isEnabled() {
+            RuntimePreferences.apply()
+            SharedEngineHostController.shared.start()
+        }
         return true
     }
     

@@ -24,16 +24,24 @@ final class SiteModeMemoryController: NSObject {
     private var minimizedSinceActive = false
 
     func start() {
-        guard SiteMode.isEnabled else {
+        let isHost = SharedEngineConfig.isEnabled()
+        guard SiteMode.isEnabled || isHost else {
             return
         }
         if let directory = SiteModeMemory.profilesDirectory() {
-            SiteModeMemory.writeUserPrefs(profilesDirectory: directory)
+            if isHost {
+                SharedEngineConfig.writeHostUserPrefs(profilesDirectory: directory)
+            } else {
+                SiteModeMemory.writeUserPrefs(profilesDirectory: directory)
+            }
         }
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(handleChildProcessNotification(_:)),
                            name: .geckoRuntimeChildProcessDidStart, object: nil)
+        guard !isHost else {
+            return
+        }
         center.addObserver(self, selector: #selector(applicationWillResignActive),
                            name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(applicationDidBecomeActive),

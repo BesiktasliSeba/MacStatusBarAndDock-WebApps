@@ -89,20 +89,46 @@ public struct GeckoSessionSettings: Equatable {
         language: .default
     )
     
+    /// GeckoViewNavigation requires `^gvctx(-)?([a-f0-9]+)$` when a session context is given.
+    public static func isValidSessionContextId(_ value: String) -> Bool {
+        guard value.hasPrefix("gvctx") else {
+            return false
+        }
+        var remainder = value.dropFirst(5)
+        if remainder.first == "-" {
+            remainder = remainder.dropFirst()
+        }
+        guard !remainder.isEmpty else {
+            return false
+        }
+        return remainder.utf8.allSatisfy { byte in
+            (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x66)
+        }
+    }
+    
     public let websiteMode: WebsiteModeSetting
     public let pageZoom: PageZoomSetting
     public let language: LanguageSetting
     public let displayMode: GeckoDisplayMode
+    public let sessionContextId: String?
     
     public init(
         websiteMode: WebsiteModeSetting,
         pageZoom: PageZoomSetting,
         language: LanguageSetting,
-        displayMode: GeckoDisplayMode = .browser
+        displayMode: GeckoDisplayMode = .browser,
+        sessionContextId: String? = nil
     ) {
+        if let sessionContextId {
+            precondition(
+                Self.isValidSessionContextId(sessionContextId),
+                "sessionContextId must match ^gvctx(-)?([a-f0-9]+)$"
+            )
+        }
         self.websiteMode = websiteMode
         self.pageZoom = pageZoom
         self.language = language
         self.displayMode = displayMode
+        self.sessionContextId = sessionContextId
     }
 }

@@ -56,6 +56,15 @@ Each site app is one site, so site mode leaves out what a browser keeps for many
 - **Pictures.** No tab pictures (there is no tab overview). The pictures that back and forward swipes show are drawn at half the display's scale, and only the 5 nearest pages on each side keep theirs.
 - **A window left in the back.** When the app stays visible but not in front (another window is) for 5 minutes, the engine is asked once to free memory, the way it does when the app goes to the background. This goes through a method of the engine's app delegate (`handleForegroundTransition:`); when an engine does not have it, nothing happens.
 
+## Shared engine mode
+
+Instead of one engine inside each site app, one headless copy of the app (`WebEngineHost` set to `true` in its `Info.plist`) can run the Gecko runtime once and draw pages for small UIKit site apps:
+
+- **One app per site on the outside.** Each site app keeps its own small bundle, process, bundle ID, icon, scene, window and menus. It holds no Gecko binaries. It connects over a local Unix domain socket (`0600`, same user, peer executable checked against the bundle's `Info.plist`) and hosts its session's remote Core Animation layer context (`setRestrictedHostProcessId:` locks each context to that site app's process ID).
+- **Isolated contexts inside the engine.** Each site app's `GeckoSession` opens with its own `sessionContextId` (`gvctx<16 lowercase hex>`), so cookies, site storage, IndexedDB, HTTP cache and permissions stay separated by Gecko `OriginAttributes`. Clearing website data or removing a site app dispatches `GeckoView:ClearSessionContextData` for that context alone.
+- **Input and dialogs without rebuilding Gecko.** Direct touches, pointer hover and clicks, trackpad scroll, pinch zoom, hardware keys (`WebEvent`), software keyboard input, CJK marked text and dictation forward to the session's `ChildView`. Alerts, confirms, prompts, sign-in dialogs, permission requests, downloads and PDF print jobs are presented by the thin site app in its own scene.
+- **Lifecycle and recovery.** Closing a site app's window keeps its session warm for 60 seconds before closing it; quitting the site app outright closes only its session at once. When the last session closes, the engine host exits. If the engine host is terminated, open site apps reconnect and restore their page from the saved session snapshot. When VoiceOver is enabled, a site app runs its own engine copy so UIKit sees the local accessibility tree.
+
 ## Known limits
 
 Site mode decides from what the engine reports about each load:

@@ -50,7 +50,9 @@ enum RuntimePreferences {
         
         // Site mode (MacStatusBarAndDock-WebApps fork): the memory cuts, also for the first
         // launch, before the app has a profile with their user.js (SiteModeMemory).
-        if SiteMode.isEnabled {
+        if SharedEngineConfig.isEnabled() {
+            GeckoRuntime.setDefaultPrefs(SharedEngineConfig.hostRuntimeDefaults)
+        } else if SiteMode.isEnabled {
             GeckoRuntime.setDefaultPrefs(SiteModeMemory.runtimeDefaults)
         }
         

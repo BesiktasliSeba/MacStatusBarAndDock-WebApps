@@ -61,6 +61,20 @@ public enum GeckoStorageController {
         )
     }
     
+    /// Clears cookies, site data and QuotaManager storage for one GeckoView session context
+    /// (`gvctx...`). GeckoViewStorageController handles `GeckoView:ClearSessionContextData`
+    /// without invoking a query callback, so this must be dispatched one-way.
+    public static func clearSessionContextData(contextId: String) {
+        precondition(
+            GeckoSessionSettings.isValidSessionContextId(contextId),
+            "contextId must match ^gvctx(-)?([a-f0-9]+)$"
+        )
+        GeckoEventDispatcherWrapper.runtimeInstance.dispatch(
+            type: "GeckoView:ClearSessionContextData",
+            message: ["contextId": contextId]
+        )
+    }
+    
     private static func prTime(from date: Date) -> Int64 {
         return Int64(date.timeIntervalSince1970 * 1_000_000)
     }
