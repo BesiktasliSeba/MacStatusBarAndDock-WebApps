@@ -297,4 +297,12 @@ extension BrowserViewController {
         }
         UIPasteboard.general.string = url.absoluteString
     }
+    
+    @objc func showMemoryPageCommand(_ sender: UICommand) {
+        tabManager.openSiteModeDebugPage("about:memory")
+    }
+    
+    @objc func showProcessesPageCommand(_ sender: UICommand) {
+        tabManager.openSiteModeDebugPage("about:processes")
+    }
 }

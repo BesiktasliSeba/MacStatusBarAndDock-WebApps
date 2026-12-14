@@ -146,7 +146,9 @@ final class BrowserPreferences {
             key("DNSOverHTTPS", "exceptions"): (try? JSONEncoder().encode([String]())) ?? Data(),
             
             // Tracking Protection
-            key("TrackingProtection", "enhancedTrackingProtectionLevel"): TrackingProtectionLevel.standard.rawValue,
+            // Site mode (MacStatusBarAndDock-WebApps fork): the app's Block Trackers key is the
+            // default; the person's own choice in the app's settings still wins.
+            key("TrackingProtection", "enhancedTrackingProtectionLevel"): SiteMode.current?.blockTrackers ?? TrackingProtectionLevel.standard.rawValue,
             key("TrackingProtection", "strictBaselineAllowListEnabled"): true,
             key("TrackingProtection", "strictConvenienceAllowListEnabled"): false,
             key("TrackingProtection", "customBaselineAllowListEnabled"): true,

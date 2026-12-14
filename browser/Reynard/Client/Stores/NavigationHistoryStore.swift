@@ -394,6 +394,7 @@ final class NavigationHistoryStore {
     }
     
     private func saveHistory(_ history: StoredHistory, for tabID: UUID) {
+        let history = SiteMode.isEnabled ? Self.keepingNearestPictures(history) : history
         historyCache[tabID] = history
         pendingHistories[tabID] = history
         guard !isPersistenceScheduled else {
@@ -407,6 +408,20 @@ final class NavigationHistoryStore {
             }
             self.persist(pendingHistories)
         }
+    }
+    
+    /// Site mode (MacStatusBarAndDock-WebApps fork, A2): only the nearest back and forward
+    /// pages keep their picture for the swipe-back preview.
+    nonisolated private static func keepingNearestPictures(_ history: StoredHistory) -> StoredHistory {
+        var history = history
+        let backCount = history.backHistory.count
+        for index in history.backHistory.indices where !SiteModeMemory.keepsHistoryPicture(distance: backCount - index) {
+            history.backHistory[index].thumbnailData = nil
+        }
+        for index in history.forwardHistory.indices where !SiteModeMemory.keepsHistoryPicture(distance: index + 1) {
+            history.forwardHistory[index].thumbnailData = nil
+        }
+        return history
     }
     
     private func takePendingHistories() -> [(UUID, StoredHistory)] {

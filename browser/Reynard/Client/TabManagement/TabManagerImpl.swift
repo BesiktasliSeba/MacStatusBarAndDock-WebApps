@@ -727,7 +727,11 @@ final class TabManagerImplementation: NSObject, TabManager {
         tab.state.tabSessionState = sessionState
         let mode: TabMode = isPrivate ? .private : .regular
         sessionManager.adopt(session, asTab: tab.id, url: url, delegates: sessionDelegates)
-        readerMode.registerMessageHandlers(for: session)
+        // Site mode (MacStatusBarAndDock-WebApps fork, A1): no Reader View, so its extension
+        // and the process it runs in are never started.
+        if !SiteMode.isEnabled {
+            readerMode.registerMessageHandlers(for: session)
+        }
         applyTransferredState(to: tab, url: url, title: title)
         recordNavigation(url, for: tab)
         
@@ -1255,7 +1259,9 @@ final class TabManagerImplementation: NSObject, TabManager {
             opening: opening ?? .immediate(windowID: windowId),
             delegates: sessionDelegates
         )
-        readerMode.registerMessageHandlers(for: session)
+        if !SiteMode.isEnabled {
+            readerMode.registerMessageHandlers(for: session)
+        }
         return session
     }
 }
@@ -1519,7 +1525,7 @@ extension TabManagerImplementation: NavigationDelegate {
             notifyUpdate(at: location.index, mode: location.mode, reason: .loadError)
         }
         
-        let url = url.map { readerMode.displayedURL(for: $0, in: tab) }
+        let url = SiteMode.isEnabled ? url : url.map { readerMode.displayedURL(for: $0, in: tab) }
         
         let normalizedURL = url?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         
@@ -1735,6 +1741,20 @@ extension TabManagerImplementation {
     /// it: a popup the site opened, or a tab an add-on opened.
     func isSiteModeWindow(_ tab: Tab) -> Bool {
         return tab.state.openerTabID != nil || regularTabs.first !== tab
+    }
+    
+    /// Test copies only (SiteMode `DebugPages`, never written by MacStatusBar&Dock's tool):
+    /// about:memory or about:processes in a window over the site.
+    func openSiteModeDebugPage(_ address: String) {
+        guard SiteMode.current?.debugPages == true,
+              SiteMode.debugPageAddresses.contains(address) else {
+            return
+        }
+        let index = addTab(selecting: true)
+        guard let tab = regularTabs[safe: index] else {
+            return
+        }
+        browse(to: address, in: tab)
     }
     
     /// Closes a window over the site. A site app always keeps its site: if no regular tab is

@@ -4,7 +4,7 @@ name: Build site mode app layer
 on:
   workflow_dispatch:
   push:
-    branches: [site-mode]
+    branches: [site-mode, wa1-memory-cuts]
     paths-ignore: ['**.md']
 
 permissions:
@@ -59,6 +59,11 @@ jobs:
 
       - name: Stage the official engine and headers
         run: ./tools/sitemode/stage-engine.sh
+
+      # The memory cuts: every pref known to the pinned engine, read after its own defaults
+      # files, and the Swift logic test of SiteModeMemory.swift.
+      - name: Check site mode memory cuts
+        run: ./tools/sitemode/check-prefs.sh
 
       # stage-headers.sh writes ErrorList.h without running Firefox code; here Gecko's own
       # generator (error_list_h in ErrorList.py, as the export tier calls it) must give the same file.

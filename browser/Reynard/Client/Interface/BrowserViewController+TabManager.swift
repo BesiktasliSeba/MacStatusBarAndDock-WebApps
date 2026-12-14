@@ -350,6 +350,12 @@ extension BrowserViewController {
     }
     
     func captureThumbnail(forTabAt index: Int, mode: TabMode, completion: ((UIImage?) -> Void)? = nil) {
+        // Site mode (MacStatusBarAndDock-WebApps fork, A2): one page and no tab overview, so
+        // no tab picture is kept.
+        guard !SiteMode.isEnabled else {
+            completion?(nil)
+            return
+        }
         let targetTabs = mode == .private ? tabManager.privateTabs : tabManager.regularTabs
         guard let targetTab = targetTabs[safe: index] else {
             completion?(nil)
@@ -431,11 +437,15 @@ extension BrowserViewController {
             return
         }
         
-        guard let thumbnail = contentView.makeWebThumbnail() else {
+        // Site mode (fork, A2): the history picture at half the display's scale, and no tab picture.
+        let scale = SiteMode.isEnabled ? (view.window?.screen.scale ?? UIScreen.main.scale) * SiteModeMemory.historyPictureScale : nil
+        guard let thumbnail = contentView.makeWebThumbnail(scale: scale) else {
             return
         }
         
-        tabManager.updateThumbnail(thumbnail, forTabAt: index, mode: mode)
+        if !SiteMode.isEnabled {
+            tabManager.updateThumbnail(thumbnail, forTabAt: index, mode: mode)
+        }
         tabManager.updateHistoryThumbnail(
             thumbnail,
             for: tab,

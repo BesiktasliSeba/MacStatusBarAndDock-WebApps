@@ -1,0 +1,155 @@
+// Mac test of browser/Reynard/Client/SiteMode/SiteModeMemory.swift (site mode's memory cuts),
+// compiled together with it by tools/sitemode/test-memory.sh. Argument: the committed engine
+// defaults file (tools/sitemode/0-webapps.js), which must be SiteModeMemory's own text.
+
+import Foundation
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print((ok ? "PASS  " : "FAIL  ") + what)
+    if !ok {
+        failures += 1
+    }
+}
+
+let arguments = CommandLine.arguments
+guard arguments.count == 2 else {
+    print("usage: memory-test <0-webapps.js> | --print-defaults")
+    exit(2)
+}
+if arguments[1] == "--print-defaults" {
+    print(SiteModeMemory.defaultPrefsFile, terminator: "")
+    exit(0)
+}
+
+// The engine defaults file is the code's own text, and loads after the engine's files.
+let committed = (try? String(contentsOfFile: arguments[1], encoding: .utf8)) ?? ""
+check(committed == SiteModeMemory.defaultPrefsFile, "tools/sitemode/0-webapps.js is SiteModeMemory.defaultPrefsFile (one source)")
+check(SiteModeMemory.defaultPrefsFileName == (arguments[1] as NSString).lastPathComponent, "the file's name is defaultPrefsFileName")
+let name = Array(SiteModeMemory.defaultPrefsFileName.utf8)
+check(name.lexicographicallyPrecedes(Array("PdfJsDefaultPrefs.js".utf8)) && name.lexicographicallyPrecedes(Array("mobile.js".utf8)),
+      "its name sorts before the engine's defaults files byte by byte, so Gecko (reverse order, last wins) reads it last")
+
+// The cuts' values.
+let expected: [String: String] = [
+    "dom.ipc.processPrelaunch.enabled": "false",
+    "network.process.enabled": "false",
+    "fission.webContentIsolationStrategy": "2",
+    "dom.ipc.processCount": "1",
+    "apz.y_stationary_size_multiplier": "\"1.5\"",
+    "apz.y_skate_size_multiplier": "\"1.5\"",
+    "gfx.webrender.compositor.surface-pool-size": "10",
+    "image.mem.surfacecache.max_size_kb": "131072",
+    "image.mem.surfacecache.min_expiration_ms": "30000",
+    "browser.sessionhistory.max_total_viewers": "2",
+    "browser.cache.memory.capacity": "8192",
+    "gfx.canvas.accelerated.cache-size": "64",
+    "gfx.canvas.accelerated.reserve-empty-cache": "16",
+    "toolkit.telemetry.enabled": "false",
+    "datareporting.healthreport.uploadEnabled": "false",
+]
+let names = SiteModeMemory.prefs.map(\.name)
+check(Set(names).count == names.count, "each pref is listed once")
+check(Set(names) == Set(expected.keys), "the prefs are P1-P9 and telemetry off, nothing else")
+for pref in SiteModeMemory.prefs {
+    check(expected[pref.name] == pref.value.literal, "\(pref.name) = \(pref.value.literal)")
+}
+check(SiteModeMemory.defaultPrefsFile.components(separatedBy: "\n").filter { $0.hasPrefix("pref(\"") }.count == names.count
+      && SiteModeMemory.userPrefsFile.components(separatedBy: "\n").filter { $0.hasPrefix("user_pref(\"") }.count == names.count,
+      "both files carry every pref, as pref() and user_pref() lines")
+check(SiteModeMemory.runtimeDefaults["apz.y_skate_size_multiplier"] as? String == "1.5"
+      && SiteModeMemory.runtimeDefaults["dom.ipc.processCount"] as? Int == 1
+      && SiteModeMemory.runtimeDefaults["network.process.enabled"] as? Bool == false
+      && SiteModeMemory.runtimeDefaults.count == names.count,
+      "the runtime defaults: floats as strings, ints, booleans")
+
+// P10.
+let limits: [(String, Int, Int)] = [
+    ("tab", 2048, 512), ("tab", 4096, 1024), ("tab", 8192, 1536), ("tab", 16384, 1536),
+    ("gpu", 2048, 256), ("gpu", 4096, 512), ("gpu", 8192, 768), ("gpu", 16384, 768),
+    ("socket", 8192, 256), ("rdd", 4096, 256), ("utility", 2048, 256), ("", 4096, 256),
+]
+for (type, memory, limit) in limits {
+    check(SiteModeMemory.jetsamLimitMB(processType: type, physicalMemoryMB: memory) == limit,
+          "P10: a \(type.isEmpty ? "child of unknown type" : type) process on \(memory) MB gets \(limit) MB")
+}
+
+// A2.
+check((1...5).allSatisfy(SiteModeMemory.keepsHistoryPicture) && !SiteModeMemory.keepsHistoryPicture(distance: 6)
+      && SiteModeMemory.keepsHistoryPicture(distance: -5) && !SiteModeMemory.keepsHistoryPicture(distance: -6),
+      "A2: the 5 nearest back and forward pages keep their picture")
+check(SiteModeMemory.historyPictureScale == 0.5 && SiteModeMemory.minimizeAfterInactive == 300, "A2 half scale; A4 after 5 minutes")
+
+// A3: profiles.ini.
+let ini = """
+[Install4F96D1932A9F858E]
+Default=other.default
+Locked=1
+
+[Profile1]
+Name=absolute
+IsRelative=0
+Path=/var/mobile/elsewhere
+
+[Profile0]
+Name=default
+IsRelative=1
+Path=dtvb4hwf.default
+Default=1
+
+[Profile2]
+Name=escape
+IsRelative=1
+Path=../outside
+
+[Profile3]
+Name=again
+IsRelative=1
+Path=dtvb4hwf.default
+
+[Profile4]
+IsRelative=1
+Path=Profiles/abc.second
+
+[General]
+StartWithLastProfile=1
+Version=2
+"""
+check(SiteModeMemory.profilePaths(profilesIni: ini) == ["dtvb4hwf.default", "Profiles/abc.second"],
+      "profiles.ini: relative profiles only, never an absolute path, \"..\", an install section, or the same one twice")
+check(!SiteModeMemory.isSafeRelativePath("a//b") && !SiteModeMemory.isSafeRelativePath("./a") && !SiteModeMemory.isSafeRelativePath("")
+      && !SiteModeMemory.isSafeRelativePath("a\\..\\b") && SiteModeMemory.isSafeRelativePath("a.default"), "unsafe relative paths refused")
+
+// A3: user.js written into each profile, a dropped pref taken out of prefs.js.
+let fm = FileManager.default
+let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("sitemode-memory-\(getpid())", isDirectory: true)
+let firefox = root.appendingPathComponent("firefox", isDirectory: true)
+let profile = firefox.appendingPathComponent("dtvb4hwf.default", isDirectory: true)
+let elsewhere = root.appendingPathComponent("elsewhere", isDirectory: true)
+try? fm.createDirectory(at: profile, withIntermediateDirectories: true)
+try? fm.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+try? fm.createDirectory(at: firefox.appendingPathComponent("Profiles"), withIntermediateDirectories: true)
+try? fm.createSymbolicLink(at: firefox.appendingPathComponent("Profiles/abc.second"), withDestinationURL: elsewhere)
+check(SiteModeMemory.writeUserPrefs(profilesDirectory: firefox) == 0, "no profiles.ini yet (first launch): nothing written")
+try? ini.write(to: firefox.appendingPathComponent("profiles.ini"), atomically: true, encoding: .utf8)
+try? "foo.dropped\ndom.ipc.processCount\n".write(to: profile.appendingPathComponent(SiteModeMemory.managedNamesFileName), atomically: true, encoding: .utf8)
+try? "// prefs.js\nuser_pref(\"foo.dropped\", 1);\nuser_pref(\"keep.me\", 2);\nuser_pref(\"foo.dropped.other\", 3);\n"
+    .write(to: profile.appendingPathComponent("prefs.js"), atomically: true, encoding: .utf8)
+check(SiteModeMemory.writeUserPrefs(profilesDirectory: firefox) == 1, "one profile written; the profile behind a link is left alone")
+check((try? String(contentsOf: profile.appendingPathComponent("user.js"), encoding: .utf8)) == SiteModeMemory.userPrefsFile, "user.js is the cuts")
+check(!fm.fileExists(atPath: elsewhere.appendingPathComponent("user.js").path), "nothing written through the link")
+let prefsJS = (try? String(contentsOf: profile.appendingPathComponent("prefs.js"), encoding: .utf8)) ?? ""
+check(!prefsJS.contains("user_pref(\"foo.dropped\",") && prefsJS.contains("user_pref(\"keep.me\", 2);") && prefsJS.contains("user_pref(\"foo.dropped.other\", 3);"),
+      "a pref dropped from the list leaves prefs.js; other prefs (even with the same start) stay")
+check((try? String(contentsOf: profile.appendingPathComponent(SiteModeMemory.managedNamesFileName), encoding: .utf8)) == names.joined(separator: "\n") + "\n",
+      "the names written are kept for next time")
+check(SiteModeMemory.writeUserPrefs(profilesDirectory: firefox) == 1
+      && (try? String(contentsOf: profile.appendingPathComponent("user.js"), encoding: .utf8)) == SiteModeMemory.userPrefsFile,
+      "a second start: the same user.js")
+check(SiteModeMemory.profilesDirectory(environment: ["MOZ_APP_DATA": "/tmp/x/.mozilla/firefox"])?.path == "/tmp/x/.mozilla/firefox"
+      && SiteModeMemory.profilesDirectory(environment: [:])?.path.hasSuffix("/Application Support/.mozilla/firefox") == true,
+      "the profiles folder: MOZ_APP_DATA where set, else Application Support/.mozilla/firefox")
+try? fm.removeItem(at: root)
+
+print("memory-test: \(failures) failed")
+exit(failures == 0 ? 0 : 1)

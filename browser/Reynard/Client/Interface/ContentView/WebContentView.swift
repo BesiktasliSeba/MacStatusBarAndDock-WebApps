@@ -266,14 +266,23 @@ final class WebContentView: UIView, UIScrollViewDelegate {
         return convert(thumbnailBounds, to: view)
     }
     
-    func makeThumbnail() -> UIImage? {
+    /// `scale`: the picture's scale (site mode draws history pictures at half the display's,
+    /// MacStatusBarAndDock-WebApps fork, A2); nil keeps the renderer's default.
+    func makeThumbnail(scale: CGFloat? = nil) -> UIImage? {
         layoutIfNeeded()
         let captureBounds = contentContainerView.bounds
         guard captureBounds.width > 1, captureBounds.height > 1 else {
             return nil
         }
         
-        let renderer = UIGraphicsImageRenderer(size: captureBounds.size)
+        let renderer: UIGraphicsImageRenderer
+        if let scale {
+            let format = UIGraphicsImageRendererFormat.preferred()
+            format.scale = scale
+            renderer = UIGraphicsImageRenderer(size: captureBounds.size, format: format)
+        } else {
+            renderer = UIGraphicsImageRenderer(size: captureBounds.size)
+        }
         return renderer.image { _ in
             contentContainerView.drawHierarchy(in: captureBounds, afterScreenUpdates: false)
         }

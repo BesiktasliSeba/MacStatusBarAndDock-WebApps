@@ -19,6 +19,8 @@ Site mode turns this app into one website's own app, for the web apps of the Mac
 
 - `StartURL` (required): an http or https URL. The app opens it at every launch.
 - `Scope` (optional): URL prefixes that belong to the app. A URL is in scope when its scheme, host and port match an entry and its path starts with the entry's path. `*.` before a host also matches its subdomains. Without `Scope`, the scope is the start URL's origin. The start URL's origin is always in scope.
+- `BlockTrackers` (optional): `standard` or `strict`, the app's own default for Enhanced Tracking Protection. Without it the default is Reynard's (Standard). A choice made in the app's Settings still wins.
+- `DebugPages` (optional, for test copies only): `true` adds about:memory (Command-Option-Shift-M) and about:processes (Command-Option-Shift-P) to the File menu. They open in a window over the site. A site app made for use should not have this key.
 
 The default scope is narrow on purpose. Whoever writes the keys should usually give the site and its subdomains, for example `https://example.com/` and `https://*.example.com/` for a start URL on `www.example.com`, so that the site's own sign-in, file and media hosts stay in the app (see Known limits).
 
@@ -40,6 +42,19 @@ The default scope is narrow on purpose. Whoever writes the keys should usually g
 - **No reload loop.** When a page's content process is killed, Reynard reloads the page. In site mode the third kill of one page's process within 30 seconds shows Page Stopped Working with Try Again instead.
 - **The updater is off.** A site app never checks for or offers Reynard updates.
 - **Its own name.** Text that would name Reynard shows the app's `CFBundleDisplayName` instead, including untitled print jobs and data exports. Credit lines that name Minh Ton keep Reynard's name. Settings call the website mode Desktop or Mobile, not Firefox.
+
+## Memory
+
+Each site app is one site, so site mode leaves out what a browser keeps for many tabs:
+
+- **Engine prefs.** No spare content process; networking in the app's own process instead of a separate socket process; one content process for the site; a smaller painted area above and below the screen; fewer spare compositor surfaces; at most 128 MB of decoded images, which expire after 30 seconds; two pages kept for Back; an 8 MB memory cache; a smaller canvas cache; telemetry off. The list is in `SiteModeMemory.swift`. It reaches the engine three ways, so it applies however the engine is installed:
+  - `tools/sitemode/0-webapps.js`, for the engine's `GeckoView.framework/Frameworks/defaults/pref/` folder where the tweak unpacks the engine itself. Gecko reads that folder's files in reverse alphabetical order and the last file wins, so the name sorts before the engine's own `mobile.js`;
+  - `user.js` in each of the app's profiles, written at every launch before the engine starts;
+  - the same values as runtime defaults at launch, for the first launch, before the app has a profile.
+- **Memory limits per process.** Reynard lets every engine process use up to 75 % of the iPad's memory. In site mode a content process gets 1.5 GB or a quarter of the iPad's memory, whichever is less, the GPU process 768 MB or an eighth, and every other engine process 256 MB.
+- **No Reader View**, so its extension and the process it runs in never start.
+- **Pictures.** No tab pictures (there is no tab overview). The pictures that back and forward swipes show are drawn at half the display's scale, and only the 5 nearest pages on each side keep theirs.
+- **A window left in the back.** When the app stays visible but not in front (another window is) for 5 minutes, the engine is asked once to free memory, the way it does when the app goes to the background. This goes through a method of the engine's app delegate (`handleForegroundTransition:`); when an engine does not have it, nothing happens.
 
 ## Known limits
 
@@ -68,4 +83,5 @@ Site mode builds like Reynard (see Building in the README). `tools/sitemode/` al
 2. `tools/sitemode/stage-engine.sh` downloads the release's TrollStore package named in `engine.lock`, checks its sha256 and stages its engine and the two Gecko headers the app layer needs.
 3. `tools/release/build-app.sh --no-signing` and `tools/release/create-ipa.sh --trollstore`, as for Reynard.
 4. `tools/sitemode/check-build.sh` compares the result with the official package: libraries, engine symbols, entitlements and version.
-5. `tools/sitemode/collect-app-layer.sh` packs the app layer without the engine.
+5. `tools/sitemode/check-prefs.sh` checks the memory prefs against the official engine: every name known to it, `0-webapps.js` read after its own defaults files, and the Mac test of `SiteModeMemory.swift` (`tools/sitemode/test-memory.sh`; `--write` writes `0-webapps.js` from the code).
+6. `tools/sitemode/collect-app-layer.sh` packs the app layer without the engine, with `engine-defaults/0-webapps.js`.

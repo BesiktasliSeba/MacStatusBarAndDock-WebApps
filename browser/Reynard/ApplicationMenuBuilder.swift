@@ -218,6 +218,23 @@ enum ApplicationMenuBuilder {
         )
     }()
     
+    /// Test copies only (SiteMode `DebugPages`): the engine's memory and process pages, so
+    /// memory can be measured in a site app.
+    private static let debugPageCommands: [UICommand] = SiteMode.current?.debugPages == true ? [
+        UIKeyCommand(
+            title: "about:memory",
+            action: #selector(BrowserViewController.showMemoryPageCommand(_:)),
+            input: "m",
+            modifierFlags: [.command, .alternate, .shift]
+        ),
+        UIKeyCommand(
+            title: "about:processes",
+            action: #selector(BrowserViewController.showProcessesPageCommand(_:)),
+            input: "p",
+            modifierFlags: [.command, .alternate, .shift]
+        ),
+    ] : []
+    
     /// Site mode's menus: the site's own commands, none of the browser's (tabs, address bar,
     /// history, bookmarks, reader, sidebar, find bar), which have no interface in site mode.
     private static let siteModeCommands: (file: [UICommand], view: [UICommand], history: [UICommand]) = {
@@ -238,7 +255,7 @@ enum ApplicationMenuBuilder {
             #selector(BrowserViewController.printPageKeyCommand(_:)),
             #selector(BrowserViewController.showDownloadsKeyCommand(_:)),
             #selector(BrowserViewController.showSettingsKeyCommand(_:)),
-        ])
+        ]) + debugPageCommands
         
         let view = keeping(commands.view, [
             #selector(BrowserViewController.reloadPageKeyCommand(_:)),

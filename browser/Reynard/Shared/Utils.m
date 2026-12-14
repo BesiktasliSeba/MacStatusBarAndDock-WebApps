@@ -41,16 +41,19 @@ BOOL getEntitlementValue(NSString *key) {
     return hasValue;
 }
 
-void updateJetsamControl(pid_t pid) {
-    if (!getEntitlementValue(@"com.apple.private.memorystatus")) return;
+void setJetsamTaskLimit(pid_t pid, int limitMB) {
+    if (pid <= 0 || limitMB <= 0 || !getEntitlementValue(@"com.apple.private.memorystatus")) return;
     
-    // FIXME: Find an actual resonable limit instead of setting 75% of physical mem
-    int limit = (int)((NSProcessInfo.processInfo.physicalMemory >> 20) * 0.75);
-    if (memorystatus_control(MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT, pid, limit, NULL, 0) == -1) {
-        NSLog(@"Failed to set Jetsam task limit to %d MB for pid %d: error: %s", limit, pid, strerror(errno));
+    if (memorystatus_control(MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT, pid, limitMB, NULL, 0) == -1) {
+        NSLog(@"Failed to set Jetsam task limit to %d MB for pid %d: error: %s", limitMB, pid, strerror(errno));
     } else {
-        NSLog(@"Successfully set Jetsam task limit to %d MB for pid %d", limit, pid);
+        NSLog(@"Successfully set Jetsam task limit to %d MB for pid %d", limitMB, pid);
     }
+}
+
+void updateJetsamControl(pid_t pid) {
+    // FIXME: Find an actual resonable limit instead of setting 75% of physical mem
+    setJetsamTaskLimit(pid, (int)((NSProcessInfo.processInfo.physicalMemory >> 20) * 0.75));
 }
 
 int spawnRoot(NSString *path, NSArray<NSString *> *args) {

@@ -21,12 +21,20 @@ import UIKit
 ///             <string>https://example.com/</string>
 ///             <string>https://*.example.com/</string>
 ///         </array>
+///         <key>BlockTrackers</key>
+///         <string>strict</string>
 ///     </dict>
 ///
 /// `Scope` is optional; without it the scope is the start URL's origin. Each entry is a URL
 /// prefix: same scheme, host and port, and a path that starts with the entry's path.
 /// `*.` before a host also matches its subdomains. The app's name comes from the bundle
 /// (CFBundleDisplayName) and its icon from the bundle's icon keys.
+///
+/// `BlockTrackers` is optional: "standard" (Reynard's default) or "strict", the app's own
+/// default for Enhanced Tracking Protection; the person's choice in the app's settings wins.
+///
+/// `DebugPages` (a boolean) is for test copies only and is never written by
+/// MacStatusBar&Dock's tool: it adds about:memory and about:processes to the File menu.
 ///
 /// Without the key the app is the normal browser and nothing here changes its behaviour.
 ///
@@ -37,6 +45,9 @@ nonisolated struct SiteMode {
     static var isEnabled: Bool {
         return current != nil
     }
+
+    /// The pages `DebugPages` opens (test copies only).
+    static let debugPageAddresses = ["about:memory", "about:processes"]
 
     nonisolated struct ScopeRule: Equatable {
         let scheme: String
@@ -110,6 +121,10 @@ nonisolated struct SiteMode {
     let startURL: URL
     let scope: [ScopeRule]
     let appName: String
+    /// "standard" or "strict", or nil (Reynard's own default).
+    let blockTrackers: String?
+    /// Test copies only: about:memory and about:processes in the File menu.
+    let debugPages: Bool
 
     init?(infoDictionary: [String: Any]?) {
         guard let siteMode = infoDictionary?["SiteMode"] as? [String: Any],
@@ -129,6 +144,9 @@ nonisolated struct SiteMode {
 
         self.startURL = startURL
         self.scope = scope
+        let trackers = siteMode["BlockTrackers"] as? String
+        self.blockTrackers = trackers == "standard" || trackers == "strict" ? trackers : nil
+        self.debugPages = siteMode["DebugPages"] as? Bool ?? false
         self.appName = (infoDictionary?["CFBundleDisplayName"] as? String)
         ?? (infoDictionary?["CFBundleName"] as? String)
         ?? startURL.host
