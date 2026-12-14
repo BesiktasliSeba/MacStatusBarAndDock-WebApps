@@ -16,13 +16,34 @@
 #include <sys/types.h>
 #import <spawn.h>
 #import <sys/wait.h>
+#import <os/log.h>
 
 #define MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT 6
+#define MEMORYSTATUS_CMD_GET_MEMLIMIT_PROPERTIES 8
 #define POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 1
+#define SITE_MODE_PIDPATH_MAXSIZE 4096
+
+/// The kernel's memorystatus_memlimit_properties_t (limits in MB; attribute bit 0 = fatal).
+typedef struct {
+    int32_t memlimit_active;
+    uint32_t memlimit_active_attr;
+    int32_t memlimit_inactive;
+    uint32_t memlimit_inactive_attr;
+} SiteModeMemlimitProperties;
 
 CFTypeRef SecTaskCopyValueForEntitlement(void *task, NSString *entitlement, CFErrorRef _Nullable *error);
 void *SecTaskCreateFromSelf(CFAllocatorRef allocator);
 int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *buffer, size_t buffersize);
+int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
+
+static os_log_t SiteModeMemoryLog(void) {
+    static os_log_t log;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        log = os_log_create("SiteMode", "memory");
+    });
+    return log;
+}
 
 extern int posix_spawnattr_set_persona_np(const posix_spawnattr_t * __restrict attr, uid_t persona, uint32_t flags);
 extern int posix_spawnattr_set_persona_uid_np(const posix_spawnattr_t * __restrict attr, uid_t uid);
@@ -45,10 +66,37 @@ void setJetsamTaskLimit(pid_t pid, int limitMB) {
     if (pid <= 0 || limitMB <= 0 || !getEntitlementValue(@"com.apple.private.memorystatus")) return;
     
     if (memorystatus_control(MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT, pid, limitMB, NULL, 0) == -1) {
-        NSLog(@"Failed to set Jetsam task limit to %d MB for pid %d: error: %s", limitMB, pid, strerror(errno));
+        int error = errno;
+        os_log_with_type(SiteModeMemoryLog(), OS_LOG_TYPE_DEFAULT,
+                         "Failed to set Jetsam task limit to %{public}d MB for pid %{public}d: error: %{public}s",
+                         limitMB, pid, strerror(error));
     } else {
-        NSLog(@"Successfully set Jetsam task limit to %d MB for pid %d", limitMB, pid);
+        os_log_with_type(SiteModeMemoryLog(), OS_LOG_TYPE_DEFAULT,
+                         "Successfully set Jetsam task limit to %{public}d MB for pid %{public}d", limitMB, pid);
     }
+}
+
+BOOL getJetsamTaskLimits(pid_t pid, int *activeMB, int *inactiveMB) {
+    if (pid <= 0 || !activeMB || !inactiveMB || !getEntitlementValue(@"com.apple.private.memorystatus")) return NO;
+
+    SiteModeMemlimitProperties properties;
+    memset(&properties, 0, sizeof(properties));
+    if (memorystatus_control(MEMORYSTATUS_CMD_GET_MEMLIMIT_PROPERTIES, pid, 0, &properties, sizeof(properties)) != 0) {
+        return NO;
+    }
+    *activeMB = properties.memlimit_active;
+    *inactiveMB = properties.memlimit_inactive;
+    return YES;
+}
+
+NSString *_Nullable executablePathForPID(pid_t pid) {
+    if (pid <= 0) return nil;
+
+    char buffer[SITE_MODE_PIDPATH_MAXSIZE];
+    memset(buffer, 0, sizeof(buffer));
+    int length = proc_pidpath(pid, buffer, sizeof(buffer) - 1);
+    if (length <= 0) return nil;
+    return [NSString stringWithUTF8String:buffer];
 }
 
 void updateJetsamControl(pid_t pid) {

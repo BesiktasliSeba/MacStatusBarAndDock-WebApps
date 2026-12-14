@@ -66,13 +66,52 @@ check(SiteModeMemory.runtimeDefaults["apz.y_skate_size_multiplier"] as? String =
 // P10.
 let limits: [(String, Int, Int)] = [
     ("tab", 2048, 512), ("tab", 4096, 1024), ("tab", 8192, 1536), ("tab", 16384, 1536),
-    ("gpu", 2048, 256), ("gpu", 4096, 512), ("gpu", 8192, 768), ("gpu", 16384, 768),
+    ("gpu", 2048, 384), ("gpu", 3072, 384), ("gpu", 4096, 512), ("gpu", 6144, 768), ("gpu", 8192, 768), ("gpu", 16384, 768),
     ("socket", 8192, 256), ("rdd", 4096, 256), ("utility", 2048, 256), ("", 4096, 256),
 ]
 for (type, memory, limit) in limits {
     check(SiteModeMemory.jetsamLimitMB(processType: type, physicalMemoryMB: memory) == limit,
           "P10: a \(type.isEmpty ? "child of unknown type" : type) process on \(memory) MB gets \(limit) MB")
 }
+
+// P10 after RunningBoard: read back, set again, only the app's own children.
+// Paths as the kernel reports them on a rootless jailbreak (/var/jb is a link into /private/preboot).
+let plugIns = "/private/preboot/ABC123/jb-x/procursus/Applications/Site.app/PlugIns"
+let helper = plugIns + "/Reynard Helper.appex/Site Helper"
+typealias Limits = SiteModeMemory.JetsamLimits
+let p10Cases: [(String, Int, Limits?, String?, String, SiteModeMemory.ChildLimitAction)] = [
+    ("own limit kept", 256, Limits(active: 256, inactive: 256), helper, plugIns, .keep),
+    ("RunningBoard's entitled limit (4.5 GB) on a 6 GB iPad", 256, Limits(active: 4608, inactive: 4608), helper, plugIns, .set),
+    ("RunningBoard's entitled limit (3 GB) on a 4 GB iPad", 993, Limits(active: 3072, inactive: 3072), helper, plugIns, .set),
+    ("Reynard's own 75 % before site mode's", 708, Limits(active: 4250, inactive: 4250), helper, plugIns, .set),
+    ("only the inactive limit differs", 496, Limits(active: 496, inactive: 3072), helper, plugIns, .set),
+    ("no limit (-1)", 256, Limits(active: -1, inactive: -1), helper, plugIns, .set),
+    ("the kernel did not say", 256, nil, helper, plugIns, .set),
+    ("the child ended (no path)", 256, Limits(active: 4608, inactive: 4608), nil, plugIns, .forget),
+    ("the number now belongs to another app", 256, Limits(active: 4608, inactive: 4608),
+     "/private/preboot/ABC123/jb-x/procursus/Applications/Other.app/PlugIns/Reynard Helper.appex/Other Helper", plugIns, .forget),
+    ("a folder that only starts like ours", 256, Limits(active: 4608, inactive: 4608),
+     "/private/preboot/ABC123/jb-x/procursus/Applications/Site.app/PlugIns2/x", plugIns, .forget),
+    ("a system process", 256, Limits(active: 4608, inactive: 4608), "/usr/libexec/runningboardd", plugIns, .forget),
+    ("a path that climbs out with ..", 256, Limits(active: 4608, inactive: 4608), plugIns + "/../../Other.app/x", plugIns, .forget),
+    ("the folder itself", 256, Limits(active: 4608, inactive: 4608), plugIns, plugIns, .forget),
+    ("no PlugIns folder known", 256, Limits(active: 4608, inactive: 4608), helper, "", .forget),
+    ("/var and /private/var name the same folder", 1416,
+     Limits(active: 4608, inactive: 4608), "/private/var/containers/Bundle/Application/X/Site.app/PlugIns/H.appex/H",
+     "/var/containers/Bundle/Application/X/Site.app/PlugIns/", .set),
+]
+for (what, want, current, path, folder, expected) in p10Cases {
+    check(SiteModeMemory.childLimitAction(wantMB: want, current: current, executablePath: path, plugInsPath: folder) == expected,
+          "P10 after RunningBoard: \(what) -> \(expected)")
+}
+let childDelays = SiteModeMemory.childCheckDelays
+let stateDelays = SiteModeMemory.stateChangeCheckDelays
+check(childDelays == childDelays.sorted() && Set(childDelays).count == childDelays.count && childDelays.first! > 0
+      && childDelays.first! <= 0.25 && childDelays.last! >= 4 && childDelays.last! <= 10 && childDelays.count <= 8,
+      "P10: a new child is read back from 0.25 s to between 4 and 10 s, at most 8 times, then nothing")
+check(stateDelays == stateDelays.sorted() && stateDelays.first == 0 && stateDelays.last! >= 1 && stateDelays.last! <= 5
+      && stateDelays.count <= 4,
+      "P10: a state change is read back at once and up to a few seconds after, at most 4 times")
 
 // A2.
 check((1...5).allSatisfy(SiteModeMemory.keepsHistoryPicture) && !SiteModeMemory.keepsHistoryPicture(distance: 6)

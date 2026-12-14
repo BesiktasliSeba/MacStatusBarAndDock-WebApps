@@ -118,16 +118,95 @@ nonisolated enum SiteModeMemory {
 
     /// The memory limit for a Gecko child process, in MB. Reynard sets 75 % of the iPad's
     /// memory for every child; in site mode a content process gets min(1.5 GB, 25 %), the
-    /// GPU process min(768 MB, 12.5 %) and every other child 256 MB.
+    /// GPU process 12.5 % between 384 and 768 MB and every other child 256 MB. The GPU
+    /// process's floor: a heavy page's GPU process measured 240 to 295 MB on a 12.9-inch
+    /// screen, more than an eighth of a 2 GB iPad.
     static func jetsamLimitMB(processType: String, physicalMemoryMB: Int) -> Int {
         switch processType {
         case "tab":
             return min(1536, physicalMemoryMB / 4)
         case "gpu":
-            return min(768, physicalMemoryMB / 8)
+            return min(768, max(384, physicalMemoryMB / 8))
         default:
             return 256
         }
+    }
+
+    // MARK: - P10: the limit stays after RunningBoard
+
+    /// The engine's children are app extensions (the Helper), and iPadOS's RunningBoard keeps
+    /// every app extension's memory limit itself. It applies its own value from the
+    /// extension's point in iPadOS's jetsam table (the Helper's point has no limit of its
+    /// own there, so the process default applies: with the Helper's increased memory
+    /// entitlement that is about 75 % of the iPad's memory) when it takes a new child into
+    /// its care and when it updates the child's state with the app's (active, inactive,
+    /// background). That can be after the engine reported the child, so a limit set once at
+    /// the report does not last. Site mode therefore reads each child's limit back and sets
+    /// it again at those times: shortly after the report, after each app state change and
+    /// after a memory warning. Nothing runs between those times.
+
+    /// A child's limits as the kernel reports them, in MB.
+    nonisolated struct JetsamLimits: Equatable {
+        let active: Int
+        let inactive: Int
+    }
+
+    /// What happens to a child after its limits were read back.
+    nonisolated enum ChildLimitAction: Equatable {
+        /// It has site mode's limit.
+        case keep
+        /// It has another limit (RunningBoard's), or the kernel did not say: set it again.
+        case set
+        /// The number is no longer one of this app's engine children (the child ended, or
+        /// the number now belongs to another process): it is no longer followed.
+        case forget
+    }
+
+    /// Read-backs after the engine reports a new child, in seconds after the report.
+    static let childCheckDelays: [TimeInterval] = [0.25, 0.5, 1, 2, 4, 8]
+
+    /// Read-backs after each app state change and memory warning, in seconds after it.
+    static let stateChangeCheckDelays: [TimeInterval] = [0, 0.5, 2]
+
+    /// What to do with a child that should have `wantMB`. `executablePath` is the kernel's
+    /// path of the process now holding the number (nil when there is none); only a process
+    /// inside the app's own `PlugIns` folder is touched, so a reused number is left alone.
+    static func childLimitAction(wantMB: Int, current: JetsamLimits?, executablePath: String?,
+                                 plugInsPath: String) -> ChildLimitAction {
+        guard let executablePath, isInside(executablePath, folder: plugInsPath) else {
+            return .forget
+        }
+        guard let current else {
+            return .set
+        }
+        return current.active == wantMB && current.inactive == wantMB ? .keep : .set
+    }
+
+    /// Whether `path` lies inside `folder` (both real paths, as the kernel reports them).
+    /// A leading "/private" is ignored on both, since the kernel and Foundation differ there.
+    static func isInside(_ path: String, folder: String) -> Bool {
+        let inner = withoutPrivatePrefix(path)
+        var outer = withoutPrivatePrefix(folder)
+        guard outer.hasPrefix("/"), outer.count > 1 else {
+            return false
+        }
+        if !outer.hasSuffix("/") {
+            outer += "/"
+        }
+        guard inner.hasPrefix(outer) else {
+            return false
+        }
+        let rest = inner.dropFirst(outer.count)
+        return !rest.isEmpty && !rest.split(separator: "/", omittingEmptySubsequences: false).contains {
+            $0 == ".." || $0 == "." || $0.isEmpty
+        }
+    }
+
+    static func withoutPrivatePrefix(_ path: String) -> String {
+        for top in ["/private/var/", "/private/preboot/", "/private/tmp/"] where path.hasPrefix(top) {
+            return String(path.dropFirst("/private".count))
+        }
+        return path
     }
 
     // MARK: - A2: pictures in the history
