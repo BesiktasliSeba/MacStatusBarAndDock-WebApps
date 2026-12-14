@@ -18,7 +18,7 @@ jobs:
   build:
     if: ${{ github.repository == 'BesiktasliSeba/MacStatusBarAndDock-WebApps' }}
     name: App layer on the official engine
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - name: Check out repository
@@ -46,7 +46,7 @@ jobs:
           path: |
             support/idevice/target
             browser/Reynard/JIT/RPPairing/libidevice_ffi.a
-          key: site-mode-idevice-${{ hashFiles('support/idevice/Cargo.lock', 'tools/development/build-idevice.sh') }}
+          key: site-mode-idevice-${{ runner.arch }}-${{ hashFiles('support/idevice/Cargo.lock', 'tools/development/build-idevice.sh') }}
 
       - name: Build idevice support library
         run: ./tools/development/build-idevice.sh
