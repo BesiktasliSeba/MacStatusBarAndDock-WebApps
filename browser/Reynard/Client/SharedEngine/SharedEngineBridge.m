@@ -947,7 +947,15 @@ static UIGestureRecognizerState SEGestureStateFromString(NSString *state) {
         touch.touchRadius = radius > 0 ? radius : 12.0;
         touch.touchTapCount = tapCount;
         touch.touchPhase = uiPhase;
-        touch.touchType = isPointer ? UITouchTypeIndirectPointer : UITouchTypeDirect;
+        if (isPointer) {
+            if (@available(iOS 13.4, *)) {
+                touch.touchType = UITouchTypeIndirectPointer;
+            } else {
+                touch.touchType = UITouchTypeDirect;
+            }
+        } else {
+            touch.touchType = UITouchTypeDirect;
+        }
         touch.touchTimestamp = ts;
 
         [phaseSet addObject:touch];
