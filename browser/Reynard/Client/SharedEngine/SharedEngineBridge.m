@@ -1263,10 +1263,11 @@ static Class SEWebEventClass(void) {
     id<UITextInput> ti = (id<UITextInput>)engineView;
     if ([ti respondsToSelector:@selector(insertDictationResult:)]) {
         Class phraseClass = NSClassFromString(@"UIDictationPhrase");
-        if (phraseClass && [phraseClass respondsToSelector:@selector(phraseWithText:alternativeInterpretations:)]) {
+        SEL phraseSel = NSSelectorFromString(@"phraseWithText:alternativeInterpretations:");
+        if (phraseClass && [phraseClass respondsToSelector:phraseSel]) {
             typedef id (*PhraseFn)(id, SEL, NSString *, NSArray *);
             PhraseFn fn = (PhraseFn)(void *)objc_msgSend;
-            id phrase = fn(phraseClass, @selector(phraseWithText:alternativeInterpretations:), text, nil);
+            id phrase = fn(phraseClass, phraseSel, text, nil);
             if (phrase) {
                 [ti insertDictationResult:@[phrase]];
                 [self notifyEditableStateIfNeeded];

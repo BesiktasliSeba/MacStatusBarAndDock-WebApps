@@ -37,7 +37,7 @@ SE_MAIN_ACTOR
                                       queue:(dispatch_queue_t)queue
                               acceptHandler:(void (^)(SEUnixPeerInfo *peer))acceptHandler
     NS_SWIFT_NAME(init(socketPath:queue:acceptHandler:));
-- (void)stop;
+- (void)stop NS_SWIFT_NAME(stop());
 @end
 
 /// Non-blocking buffered AF_UNIX stream connection.
@@ -50,7 +50,7 @@ SE_MAIN_ACTOR
                           closeHandler:(void (^)(void))closeHandler
     NS_SWIFT_NAME(init(fileDescriptor:queue:dataHandler:closeHandler:));
 - (BOOL)sendData:(NSData *)data NS_SWIFT_NAME(sendData(_:));
-- (void)closeConnection;
+- (void)closeConnection NS_SWIFT_NAME(closeConnection());
 @end
 
 /// Snapshot of the focused editable state of a Gecko ChildView.
@@ -88,7 +88,7 @@ SE_MAIN_ACTOR
 - (void)updateSize:(CGSize)size scale:(CGFloat)scale darkMode:(BOOL)darkMode
     NS_SWIFT_NAME(updateSize(_:scale:darkMode:));
 - (void)setFocusedSession:(BOOL)focused NS_SWIFT_NAME(setFocusedSession(_:));
-- (void)invalidateSurface;
+- (void)invalidateSurface NS_SWIFT_NAME(invalidateSurface());
 
 // Input & Gesture Synthesis (reaches ChildView, GeckoPointerSupport, GeckoKeyboardSupport,
 // and UITextInput directly on the pinned engine without rebuilding Gecko)

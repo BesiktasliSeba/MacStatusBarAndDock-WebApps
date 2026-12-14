@@ -587,7 +587,7 @@ nonisolated final class SharedEngineLifecycleRegistry {
         return hasAcceptedAnySession && sessionsByAppId.isEmpty
     }
 
-    struct AttachOutcome: Equatable {
+    nonisolated struct AttachOutcome: Equatable {
         let descriptor: SharedEngineSessionDescriptor
         let createdNewSession: Bool
         let cancelledGraceTimer: Bool
