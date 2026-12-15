@@ -113,6 +113,67 @@ check(stateDelays == stateDelays.sorted() && stateDelays.first == 0 && stateDela
       && stateDelays.count <= 4,
       "P10: a state change is read back at once and up to a few seconds after, at most 4 times")
 
+// P10 between the fixed read-backs: RunningBoard puts its own limit back later, with
+// no app state change (media starting in an existing child, a state update of the app while it stays
+// in front), and publishes a state update for that child just before or just after it writes. A timed
+// model of one child: every write of RunningBoard's 3072 MB must be undone within 1.5 s.
+let rbDelays = SiteModeMemory.runningBoardUpdateCheckDelays
+check(rbDelays == rbDelays.sorted() && rbDelays.first == 0 && rbDelays.last! >= 0.5 && rbDelays.last! <= 2 && rbDelays.count <= 3,
+      "P10: a RunningBoard update of a child is read back at once and up to 2 s after, at most 3 times")
+check(SiteModeMemory.limitCheckDelays(after: .childStarted) == childDelays
+      && SiteModeMemory.limitCheckDelays(after: .appStateChanged) == stateDelays
+      && SiteModeMemory.limitCheckDelays(after: .runningBoardUpdate) == rbDelays,
+      "P10: each event has its own read-backs")
+
+/// One child, want 993 MB. `writes`: (time RunningBoard writes 3072 MB, update published this many s after the write
+/// (negative: before)). Returns the longest time the limit stayed wrong after a write (s), within `horizon`.
+func longestWrong(policy: (SiteModeMemory.LimitCheckEvent) -> [TimeInterval], writes: [(TimeInterval, TimeInterval)],
+                  appStateChanges: [TimeInterval], horizon: TimeInterval) -> TimeInterval {
+    enum Event { case write, update, appState, check }
+    var events: [(TimeInterval, Event)] = [(0, .update)]  // the first update comes when the watch starts
+    for delay in policy(.childStarted) { events.append((delay, .check)) }
+    for (time, updateOffset) in writes {
+        events.append((time, .write))
+        events.append((time + updateOffset, .update))
+    }
+    for time in appStateChanges { events.append((time, .appState)) }
+    var limit = 993
+    var wrongSince: TimeInterval? = nil
+    var longest: TimeInterval = 0
+    var index = 0
+    while true {
+        events.sort { $0.0 < $1.0 }
+        guard index < events.count, events[index].0 <= horizon else { break }
+        let (time, event) = events[index]
+        index += 1
+        switch event {
+        case .write:
+            limit = 3072
+            if wrongSince == nil { wrongSince = time }
+        case .update:
+            for delay in policy(.runningBoardUpdate) { events.append((time + delay, .check)) }
+        case .appState:
+            for delay in policy(.appStateChanged) { events.append((time + delay, .check)) }
+        case .check:
+            if limit != 993 {
+                limit = 993
+                longest = max(longest, time - (wrongSince ?? time))
+                wrongSince = nil
+            }
+        }
+    }
+    if let since = wrongSince { longest = max(longest, horizon - since) }
+    return longest
+}
+let laterWrites: [(TimeInterval, TimeInterval)] = [(30, 0.004), (300, -0.05), (301.5, 0.2), (900, 0.9)]
+let fixed = longestWrong(policy: SiteModeMemory.limitCheckDelays(after:), writes: laterWrites, appStateChanges: [], horizon: 1200)
+check(fixed <= 1.5, String(format: "P10: RunningBoard's later writes (+30 s, +5 min, +15 min) are undone within 1.5 s (longest %.2f s)", fixed))
+let before = longestWrong(policy: { event in event == .runningBoardUpdate ? [] : SiteModeMemory.limitCheckDelays(after: event) },
+                          writes: laterWrites, appStateChanges: [], horizon: 1200)
+check(before > 60, String(format: "P10: the same model with the fixed read-backs only leaves the limit wrong (%.0f s)", before))
+let withState = longestWrong(policy: SiteModeMemory.limitCheckDelays(after:), writes: [(10, 0.3), (10.2, -0.1)], appStateChanges: [10], horizon: 60)
+check(withState <= 1.5, String(format: "P10: a write together with an app state change is undone within 1.5 s (%.2f s)", withState))
+
 // A2.
 check((1...5).allSatisfy(SiteModeMemory.keepsHistoryPicture) && !SiteModeMemory.keepsHistoryPicture(distance: 6)
       && SiteModeMemory.keepsHistoryPicture(distance: -5) && !SiteModeMemory.keepsHistoryPicture(distance: -6),

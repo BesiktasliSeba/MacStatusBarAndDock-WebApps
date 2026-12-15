@@ -141,9 +141,14 @@ nonisolated enum SiteModeMemory {
     /// entitlement that is about 75 % of the iPad's memory) when it takes a new child into
     /// its care and when it updates the child's state with the app's (active, inactive,
     /// background). That can be after the engine reported the child, so a limit set once at
-    /// the report does not last. Site mode therefore reads each child's limit back and sets
-    /// it again at those times: shortly after the report, after each app state change and
-    /// after a memory warning. Nothing runs between those times.
+    /// the report does not last. Site mode therefore follows each child's RunningBoard state
+    /// (RunningBoard's process monitor for that child) and reads the child's limit back, setting
+    /// it again, right after every update RunningBoard publishes for it, so that each time
+    /// RunningBoard puts its own value back (a new state of the app, media starting in that
+    /// child, a focus change) the child's limit is set again within about a second. The
+    /// fixed read-backs after the report and after each app state change and memory warning
+    /// stay as a second net, for an iPad whose RunningBoard does not offer the monitor.
+    /// Nothing runs between those times: updates come only when a state changes.
 
     /// A child's limits as the kernel reports them, in MB.
     nonisolated struct JetsamLimits: Equatable {
@@ -167,6 +172,29 @@ nonisolated enum SiteModeMemory {
 
     /// Read-backs after each app state change and memory warning, in seconds after it.
     static let stateChangeCheckDelays: [TimeInterval] = [0, 0.5, 2]
+
+    /// Read-backs after RunningBoard published a new state for a child, in seconds after it:
+    /// at once, and twice more because RunningBoard may set the limit just after it publishes.
+    static let runningBoardUpdateCheckDelays: [TimeInterval] = [0, 0.25, 1]
+
+    /// What makes site mode read the children's limits back.
+    nonisolated enum LimitCheckEvent: Equatable {
+        /// The engine reported a new child (all children are read back).
+        case childStarted
+        /// The app changed state or had a memory warning (all children are read back).
+        case appStateChanged
+        /// RunningBoard published a new state for one child (that child is read back).
+        case runningBoardUpdate
+    }
+
+    /// The read-backs after `event`, in seconds after it.
+    static func limitCheckDelays(after event: LimitCheckEvent) -> [TimeInterval] {
+        switch event {
+        case .childStarted: return childCheckDelays
+        case .appStateChanged: return stateChangeCheckDelays
+        case .runningBoardUpdate: return runningBoardUpdateCheckDelays
+        }
+    }
 
     /// What to do with a child that should have `wantMB`. `executablePath` is the kernel's
     /// path of the process now holding the number (nil when there is none); only a process

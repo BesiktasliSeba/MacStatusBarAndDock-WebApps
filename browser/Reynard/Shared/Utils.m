@@ -17,6 +17,9 @@
 #import <spawn.h>
 #import <sys/wait.h>
 #import <os/log.h>
+#import <dlfcn.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 
 #define MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT 6
 #define MEMORYSTATUS_CMD_GET_MEMLIMIT_PROPERTIES 8
@@ -87,6 +90,70 @@ BOOL getJetsamTaskLimits(pid_t pid, int *activeMB, int *inactiveMB) {
     *activeMB = properties.memlimit_active;
     *inactiveMB = properties.memlimit_inactive;
     return YES;
+}
+
+// RunningBoardServices' process monitor (private; the same calls on iPadOS 15 to 18). Looked up at run
+// time, so a missing class or call only means "not offered".
+// State parts followed: task state (1), tags (2), termination resistance (4), legacy assertions (8),
+// assertions (16) and endowments (0x8000): every part RunningBoard can change for an extension.
+#define SITE_MODE_RBS_STATE_VALUES 0x801FULL
+
+static Class siteModeRBSClass(const char *name) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dlopen("/System/Library/PrivateFrameworks/RunningBoardServices.framework/RunningBoardServices", RTLD_LAZY);
+    });
+    return objc_getClass(name);
+}
+
+id _Nullable startProcessStateWatch(pid_t pid, dispatch_queue_t queue, void (^handler)(BOOL exited)) {
+    if (pid <= 0 || !queue || !handler) return nil;
+    Class monitorClass = siteModeRBSClass("RBSProcessMonitor");
+    Class predicateClass = siteModeRBSClass("RBSProcessPredicate");
+    Class identifierClass = siteModeRBSClass("RBSProcessIdentifier");
+    Class descriptorClass = siteModeRBSClass("RBSProcessStateDescriptor");
+    SEL monitorWith = sel_registerName("monitorWithConfiguration:");
+    SEL matching = sel_registerName("predicateMatchingIdentifier:");
+    SEL withPid = sel_registerName("identifierWithPid:");
+    SEL descriptor = sel_registerName("descriptor");
+    SEL setValues = sel_registerName("setValues:");
+    if (!monitorClass || !predicateClass || !identifierClass || !descriptorClass ||
+        ![monitorClass respondsToSelector:monitorWith] || ![predicateClass respondsToSelector:matching] ||
+        ![identifierClass respondsToSelector:withPid] || ![descriptorClass respondsToSelector:descriptor]) {
+        return nil;
+    }
+    id identifier = ((id (*)(id, SEL, int))objc_msgSend)(identifierClass, withPid, pid);
+    id predicate = identifier ? ((id (*)(id, SEL, id))objc_msgSend)(predicateClass, matching, identifier) : nil;
+    id stateDescriptor = ((id (*)(id, SEL))objc_msgSend)(descriptorClass, descriptor);
+    if (!predicate || !stateDescriptor || ![stateDescriptor respondsToSelector:setValues]) return nil;
+    ((void (*)(id, SEL, uint64_t))objc_msgSend)(stateDescriptor, setValues, SITE_MODE_RBS_STATE_VALUES);
+
+    SEL setPredicates = sel_registerName("setPredicates:");
+    SEL setStateDescriptor = sel_registerName("setStateDescriptor:");
+    SEL setUpdateHandler = sel_registerName("setUpdateHandler:");
+    SEL exitEvent = sel_registerName("exitEvent");
+    void (^configure)(id) = ^(id configuration) {
+        if (![configuration respondsToSelector:setPredicates] || ![configuration respondsToSelector:setStateDescriptor] ||
+            ![configuration respondsToSelector:setUpdateHandler]) {
+            return;
+        }
+        ((void (*)(id, SEL, id))objc_msgSend)(configuration, setPredicates, @[ predicate ]);
+        ((void (*)(id, SEL, id))objc_msgSend)(configuration, setStateDescriptor, stateDescriptor);
+        ((void (*)(id, SEL, id))objc_msgSend)(configuration, setUpdateHandler, ^(__unused id monitor, __unused id process, id update) {
+            BOOL exited = [update respondsToSelector:exitEvent] && ((id (*)(id, SEL))objc_msgSend)(update, exitEvent) != nil;
+            dispatch_async(queue, ^{
+                handler(exited);
+            });
+        });
+    };
+    return ((id (*)(id, SEL, id))objc_msgSend)(monitorClass, monitorWith, configure);
+}
+
+void stopProcessStateWatch(id _Nullable watch) {
+    SEL invalidate = sel_registerName("invalidate");
+    if ([watch respondsToSelector:invalidate]) {
+        ((void (*)(id, SEL))objc_msgSend)(watch, invalidate);
+    }
 }
 
 NSString *_Nullable executablePathForPID(pid_t pid) {

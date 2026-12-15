@@ -2,12 +2,14 @@
 #
 # Checks site mode's memory cuts against the official engine named in engine.lock, after
 # stage-engine.sh:
-#   - every pref in 0-webapps.js is a name the engine knows (its XUL or its defaults files),
-#     so a renamed pref cannot silently do nothing;
+#   - every pref in 0-webapps.js is a name the engine knows (its XUL, greprefs.js or its defaults
+#     files), so a renamed pref cannot silently do nothing;
 #   - the engine's defaults folder holds only files whose names sort after 0-webapps.js:
 #     Gecko reads that folder in reverse alphabetical order and the last file wins, so ours
 #     is read last (mobile.js turns dom.ipc.processPrelaunch.enabled on);
-#   - the Swift logic test (test-memory.sh): 0-webapps.js is SiteModeMemory's own text.
+#   - the Swift logic test (test-memory.sh): 0-webapps.js is SiteModeMemory's own text;
+#   - the layout test (tests/layout-test.sh): check-layout.sh tells a copy that reads
+#     site mode's 0-webapps.js from one that would miss it.
 
 set -eu
 
@@ -25,12 +27,12 @@ fail() {
 	status=1
 }
 
-unzip -q "$TIPA" "Payload/Reynard.app/Frameworks/XUL" "$GRE/defaults/pref/*" -d "$WORK"
+unzip -q "$TIPA" "Payload/Reynard.app/Frameworks/XUL" "$GRE/greprefs.js" "$GRE/defaults/pref/*" -d "$WORK"
 
 names="$(sed -nE 's/^pref\("([^"]+)", .*\);$/\1/p' "$SCRIPT_DIR/0-webapps.js")"
 [ -n "$names" ] || fail "no prefs found in 0-webapps.js"
 for name in $names; do
-	if LC_ALL=C grep -a -F -q "\"$name\"" "$WORK/$GRE"/defaults/pref/*.js || LC_ALL=C grep -a -F -q "$name" "$WORK/Payload/Reynard.app/Frameworks/XUL"; then
+	if LC_ALL=C grep -a -F -q "\"$name\"" "$WORK/$GRE"/defaults/pref/*.js "$WORK/$GRE/greprefs.js" || LC_ALL=C grep -a -F -q "$name" "$WORK/Payload/Reynard.app/Frameworks/XUL"; then
 		echo "known to the engine: $name"
 	else
 		fail "the engine does not know $name"
@@ -47,4 +49,5 @@ for file in "$WORK/$GRE"/defaults/pref/*; do
 done
 
 "$SCRIPT_DIR/test-memory.sh" || status=1
+"$SCRIPT_DIR/tests/layout-test.sh" || status=1
 exit "$status"

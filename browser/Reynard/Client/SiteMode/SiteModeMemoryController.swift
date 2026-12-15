@@ -122,11 +122,13 @@ final class SiteModeMemoryController: NSObject {
 }
 
 /// P10 after RunningBoard (see SiteModeMemory's P10 notes): follows the engine's children and
-/// reads every child's limit back at SiteModeMemory.childCheckDelays after the engine reports a
-/// new child and at SiteModeMemory.stateChangeCheckDelays after each app state change or memory
-/// warning, setting it again where RunningBoard put its own value back. Only processes inside
-/// the app's own PlugIns folder are touched. All work runs on one serial queue, only at those
-/// times; nothing repeats on its own.
+/// reads a child's limit back after every state update RunningBoard publishes for it
+/// (SiteModeMemory.runningBoardUpdateCheckDelays), and every child's limit at
+/// SiteModeMemory.childCheckDelays after the engine reports a new child and at
+/// SiteModeMemory.stateChangeCheckDelays after each app state change or memory warning, setting it
+/// again where RunningBoard put its own value back. Only processes inside the app's own PlugIns
+/// folder are touched. All work runs on one serial queue, only at those times; nothing repeats
+/// on its own, and a child's RunningBoard watch ends with the child.
 nonisolated final class SiteModeChildLimits: @unchecked Sendable {
     static let shared = SiteModeChildLimits()
 
@@ -134,6 +136,8 @@ nonisolated final class SiteModeChildLimits: @unchecked Sendable {
         let processType: String
         let limitMB: Int
         var setAgainCount: Int
+        /// RunningBoard's process monitor for this child (nil where RunningBoard does not offer it).
+        var watch: Any?
     }
 
     private let queue = DispatchQueue(label: "SiteMode.childLimits", qos: .utility)
@@ -143,30 +147,63 @@ nonisolated final class SiteModeChildLimits: @unchecked Sendable {
 
     func childStarted(pid: Int32, processType: String, limitMB: Int) {
         queue.async {
-            self.children[pid] = Child(processType: processType, limitMB: limitMB, setAgainCount: 0)
+            if let previous = self.children[pid] {
+                stopProcessStateWatch(previous.watch)
+            }
+            let watch = startProcessStateWatch(pid, self.queue) { [weak self] exited in
+                self?.runningBoardUpdated(pid: pid, exited: exited)
+            }
+            self.children[pid] = Child(processType: processType, limitMB: limitMB, setAgainCount: 0, watch: watch)
+            os_log("P10: pid %{public}d (%{public}@) followed %{public}@",
+                   log: self.log, type: .default, pid, processType as NSString,
+                   (watch != nil ? "through RunningBoard's updates" : "at fixed times only (no RunningBoard monitor)") as NSString)
             // A new child often comes with a change in the others (a page starting media).
-            self.scheduleChecks(after: SiteModeMemory.childCheckDelays, reason: "a new \(processType) child")
+            self.scheduleChecks(after: .childStarted, reason: "a new \(processType) child")
         }
     }
 
     func stateChanged(_ reason: String) {
         queue.async {
-            self.scheduleChecks(after: SiteModeMemory.stateChangeCheckDelays, reason: reason)
+            self.scheduleChecks(after: .appStateChanged, reason: reason)
+        }
+    }
+
+    /// RunningBoard published a new state for `pid` (or its end). On `queue` only.
+    private func runningBoardUpdated(pid: Int32, exited: Bool) {
+        guard let child = children[pid] else {
+            return
+        }
+        if exited {
+            forget(pid, child: child, why: "ended")
+            return
+        }
+        for delay in SiteModeMemory.limitCheckDelays(after: .runningBoardUpdate) {
+            queue.asyncAfter(deadline: .now() + delay) {
+                self.check(pid, reason: "a RunningBoard update")
+            }
         }
     }
 
     /// On `queue` only.
-    private func scheduleChecks(after delays: [TimeInterval], reason: String) {
+    private func scheduleChecks(after event: SiteModeMemory.LimitCheckEvent, reason: String) {
         guard !children.isEmpty else {
             return
         }
-        for delay in delays {
+        for delay in SiteModeMemory.limitCheckDelays(after: event) {
             queue.asyncAfter(deadline: .now() + delay) {
                 for pid in Array(self.children.keys).sorted() {
                     self.check(pid, reason: reason)
                 }
             }
         }
+    }
+
+    /// On `queue` only.
+    private func forget(_ pid: Int32, child: Child, why: String) {
+        stopProcessStateWatch(child.watch)
+        children[pid] = nil
+        os_log("P10: pid %{public}d (%{public}@) %{public}@, no longer checked",
+               log: log, type: .default, pid, child.processType as NSString, why as NSString)
     }
 
     /// On `queue` only.
@@ -184,9 +221,7 @@ nonisolated final class SiteModeChildLimits: @unchecked Sendable {
         case .keep:
             break
         case .forget:
-            children[pid] = nil
-            os_log("P10: pid %{public}d (%{public}@) ended or is not in the app's PlugIns folder, no longer checked",
-                   log: log, type: .default, pid, child.processType as NSString)
+            forget(pid, child: child, why: "ended or is not in the app's PlugIns folder")
         case .set:
             setJetsamTaskLimit(pid, Int32(clamping: child.limitMB))
             child.setAgainCount += 1
