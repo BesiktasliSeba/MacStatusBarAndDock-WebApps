@@ -26,3 +26,7 @@ pref("gfx.canvas.accelerated.reserve-empty-cache", 16);
 // Telemetry off
 pref("toolkit.telemetry.enabled", false);
 pref("datareporting.healthreport.uploadEnabled", false);
+// No system add-on or add-on update traffic
+pref("extensions.systemAddon.update.enabled", false);
+pref("extensions.getAddons.cache.enabled", false);
+pref("extensions.update.enabled", false);

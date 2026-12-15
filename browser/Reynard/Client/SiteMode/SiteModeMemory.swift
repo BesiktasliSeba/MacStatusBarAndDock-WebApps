@@ -75,6 +75,14 @@ nonisolated enum SiteModeMemory {
         Pref(name: "gfx.canvas.accelerated.reserve-empty-cache", value: .int(16), cut: "P9 smaller canvas cache"),
         Pref(name: "toolkit.telemetry.enabled", value: .bool(false), cut: "Telemetry off"),
         Pref(name: "datareporting.healthreport.uploadEnabled", value: .bool(false), cut: "Telemetry off"),
+        // Besides the site, the engine's defaults asked Mozilla's update server (aus5) for system add-ons of a
+        // desktop "Darwin_aarch64" build and fetched add-on metadata (services.addons). A web app has no add-ons
+        // and the engine is updated only by its own delivery, so these are off. Kept on purpose: DNS over HTTPS
+        // (Reynard's own setting, with its canary lookups and the region lookup DoHConfig waits for), the
+        // connectivity checks it uses, and Remote Settings (certificate revocation, intermediates, tracking protection lists).
+        Pref(name: "extensions.systemAddon.update.enabled", value: .bool(false), cut: "No system add-on or add-on update traffic"),
+        Pref(name: "extensions.getAddons.cache.enabled", value: .bool(false), cut: "No system add-on or add-on update traffic"),
+        Pref(name: "extensions.update.enabled", value: .bool(false), cut: "No system add-on or add-on update traffic"),
     ]
 
     static let defaultPrefsFileName = "0-webapps.js"

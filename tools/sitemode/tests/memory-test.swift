@@ -47,10 +47,25 @@ let expected: [String: String] = [
     "gfx.canvas.accelerated.reserve-empty-cache": "16",
     "toolkit.telemetry.enabled": "false",
     "datareporting.healthreport.uploadEnabled": "false",
+    "extensions.systemAddon.update.enabled": "false",
+    "extensions.getAddons.cache.enabled": "false",
+    "extensions.update.enabled": "false",
 ]
 let names = SiteModeMemory.prefs.map(\.name)
 check(Set(names).count == names.count, "each pref is listed once")
-check(Set(names) == Set(expected.keys), "the prefs are P1-P9 and telemetry off, nothing else")
+check(Set(names) == Set(expected.keys), "the prefs are P1-P9, telemetry off and add-on update traffic off, nothing else")
+
+// Engine traffic that is not the site: a 10-minute network log capture saw aus5.mozilla.org (system add-on update,
+// ProductAddonChecker) and services.addons.mozilla.org (add-on metadata, AddonRepository) at +31 s: both off in the file.
+let addonTrafficOff = ["extensions.systemAddon.update.enabled", "extensions.getAddons.cache.enabled", "extensions.update.enabled"]
+for name in addonTrafficOff {
+    check(SiteModeMemory.defaultPrefsFile.contains("pref(\"\(name)\", false);"), "\(name) is off in the engine defaults file")
+}
+// Kept on purpose (security, privacy or Reynard's own settings): no cut may touch them.
+let keptTrafficPrefixes = ["network.trr.", "doh-rollout.", "browser.region.", "network.connectivity-service.", "services.settings.",
+                           "security.", "extensions.blocklist.", "browser.safebrowsing.", "privacy.trackingprotection."]
+check(!names.contains { name in keptTrafficPrefixes.contains { name.hasPrefix($0) } },
+      "DoH, region, connectivity checks, Remote Settings, security and tracking protection prefs are left to the engine")
 for pref in SiteModeMemory.prefs {
     check(expected[pref.name] == pref.value.literal, "\(pref.name) = \(pref.value.literal)")
 }
