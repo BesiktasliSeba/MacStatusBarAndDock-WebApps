@@ -17,6 +17,9 @@
 #   3. with --engine: the pref folder is not the shared engine's own folder and the shared engine
 #      holds no 0-webapps.js (a copy must never write into the engine it borrows, e.g. an installed Reynard.app);
 #   4. <GRE>/greprefs.js and <app>/Frameworks/XUL exist (the engine is really reachable).
+#   5. no <GRE>/.purgecaches: the official engine ships this Gecko developer-build marker, and Gecko reads it as "throw the
+#      startup caches away" at every start, then tries to delete it, which a copy can't do in a folder it does not own: every
+#      start compiled the engine's own scripts again (about 11 MB more in the app's main process). A copy's engine leaves it out.
 # Runs on the Mac (CI, tests) and on an iPad (POSIX sh, ls / cmp / sort / sed only). Exit 0 = good.
 
 set -u
@@ -56,6 +59,7 @@ PREF="$GRE/defaults/pref"
 
 if [ ! -f "$APP/Frameworks/XUL" ]; then fail "no XUL at $APP/Frameworks/XUL"; fi
 if [ ! -f "$GRE/greprefs.js" ]; then fail "no greprefs.js in $GRE: the engine is not reachable from the app's path"; fi
+if [ -e "$GRE/.purgecaches" ]; then fail "$GRE/.purgecaches is there: Gecko would throw its startup caches away at every start"; fi
 
 if [ ! -d "$PREF" ]; then
 	fail "no defaults folder $PREF"

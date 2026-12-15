@@ -8,6 +8,7 @@
 #   linked-prefs overlay whose defaults/pref is a link to the shared engine's folder             -> FAIL
 #   stale        0-webapps.js present but not the expected text                                  -> FAIL
 #   sorts-first  a defaults file that sorts before 0-webapps.js (read after 0-webapps.js)        -> FAIL
+#   purge-marker the engine's .purgecaches reachable from the copy (the official engine ships it)    -> FAIL
 #   engine-write the copy's defaults folder IS the shared engine's folder (0-webapps.js put there) -> FAIL
 # Exit 0 when every case gives its expected result.
 
@@ -101,6 +102,12 @@ make_overlay "$WORK/overlay-first" real
 make_app first
 ln -s "$WORK/overlay-first" "$WORK/first.app/Frameworks"
 run_case sorts-first fail "$WORK/first.app"
+
+make_overlay "$WORK/overlay-purge" real
+printf '\n' > "$WORK/overlay-purge/GeckoView.framework/Frameworks/.purgecaches"
+make_app purge
+ln -s "$WORK/overlay-purge" "$WORK/purge.app/Frameworks"
+run_case purge-marker fail "$WORK/purge.app"
 
 # engine-write: last, it changes the shared engine (as a copy writing into an installed Reynard.app would)
 make_overlay "$WORK/overlay-into" link
