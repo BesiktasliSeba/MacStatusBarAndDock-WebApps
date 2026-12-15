@@ -10,6 +10,7 @@
 import CoreGraphics
 import Darwin
 import Foundation
+import SQLite3
 
 nonisolated enum SharedEngineConfig {
     /// Info.plist key enabling headless shared-engine host mode.
@@ -59,6 +60,18 @@ nonisolated enum SharedEngineConfig {
         return defaultSocketPath
     }
 
+    static let defaultPendingClearsDirectory = "/var/jb/var/mobile/Library/Caches/com.besiktasliseba.webapps/pending-clears"
+
+    /// Contexts whose website data must still go (SharedEnginePendingClears).
+    static func pendingClearsDirectory(infoDictionary: [String: Any]? = Bundle.main.infoDictionary) -> String {
+        if let dict = infoDictionary?[infoPlistKey] as? [String: Any],
+           let custom = dict["PendingClearsDirectory"] as? String,
+           !custom.isEmpty {
+            return custom
+        }
+        return defaultPendingClearsDirectory
+    }
+
     static func snapshotDirectory(infoDictionary: [String: Any]? = Bundle.main.infoDictionary) -> String {
         if let dict = infoDictionary?[infoPlistKey] as? [String: Any],
            let custom = dict["SnapshotDirectory"] as? String,
@@ -93,44 +106,16 @@ nonisolated enum SharedEngineConfig {
     }
 
     static var hostUserPrefsFile: String {
-        var lines = [
-            "// Shared engine host memory cuts: read at every start, written again before it.",
-            "// Written by MacStatusBar&Dock web apps; see SharedEngineProtocol.swift.",
-        ]
-        var lastCut = ""
-        for pref in hostPrefs {
-            if pref.cut != lastCut {
-                lines.append("// \(pref.cut)")
-                lastCut = pref.cut
-            }
-            lines.append("user_pref(\"\(pref.name)\", \(pref.value.literal));")
-        }
-        return lines.joined(separator: "\n") + "\n"
+        return SiteModeMemory.file("user_pref", header: "Shared engine host memory cuts: read at every start, written again before it.",
+                                   prefs: hostPrefs, writtenBy: "see SharedEngineProtocol.swift")
     }
 
+    /// Writes the host's user.js through SiteModeMemory.writeUserPrefs: the same prefs.js clean-up
+    /// of prefs dropped from the table, with the host's own table.
     @discardableResult
     static func writeHostUserPrefs(profilesDirectory: URL, fileManager: FileManager = .default) -> Int {
-        let ini = profilesDirectory.appendingPathComponent("profiles.ini")
-        guard let text = try? String(contentsOf: ini, encoding: .utf8) else {
-            return 0
-        }
-        let content = hostUserPrefsFile
-        var written = 0
-        for path in SiteModeMemory.profilePaths(profilesIni: text) {
-            let profile = profilesDirectory.appendingPathComponent(path, isDirectory: true)
-            guard let attributes = try? fileManager.attributesOfItem(atPath: profile.path),
-                  attributes[.type] as? FileAttributeType == .typeDirectory else {
-                continue
-            }
-            let userJS = profile.appendingPathComponent("user.js")
-            if (try? String(contentsOf: userJS, encoding: .utf8)) != content {
-                guard (try? content.write(to: userJS, atomically: true, encoding: .utf8)) != nil else {
-                    continue
-                }
-            }
-            written += 1
-        }
-        return written
+        return SiteModeMemory.writeUserPrefs(profilesDirectory: profilesDirectory, prefs: hostPrefs,
+                                             content: hostUserPrefsFile, fileManager: fileManager)
     }
 
     /// Production site apps are `local.webapp.<16 lowercase hex>`. Isolated test copies are
@@ -219,30 +204,125 @@ nonisolated enum SharedEngineConfig {
         return bundleURL.path
     }
 
-    /// Verifies that a peer process executable belongs to a real `.app` bundle whose
-    /// `Info.plist` `CFBundleIdentifier` matches `claimedAppId`.
+    /// Where the root tool installs web apps (WebAppsRule.h kMSBDWebAppsFolder) and its record of
+    /// them (WebAppRecord.h kMSBDWebAppRecordFile, root's file).
+    static let applicationsFolder = "/var/jb/Applications"
+    static let recordFile = "/var/jb/var/lib/macstatusbaranddock/webapps.plist"
+    static let recordMaxBytes = 256 * 1024
+
+    /// Test-only: `AllowLabClients` true in the host's `WebEngineHost` dictionary
+    /// lets test copies `local.webapps<digits>.<slug>` attach. The tool never writes it.
+    static func allowsLabClients(infoDictionary: [String: Any]? = Bundle.main.infoDictionary) -> Bool {
+        return (infoDictionary?[infoPlistKey] as? [String: Any])?["AllowLabClients"] as? Bool ?? false
+    }
+
+    static func isProductionClientAppId(_ appId: String) -> Bool {
+        return isAllowedClientAppId(appId) && appId.hasPrefix("local.webapp.")
+    }
+
+    /// Who may attach to a web app's session. The peer's executable (as the
+    /// kernel names it) must be in the bundle at the id's own place, `<applications>/<id>.app`
+    /// (a lab copy: any bundle directly in that folder), which is:
+    /// - a real folder, not a link, whose real path is the folder's real path + `/<id>.app`;
+    /// - owned by `owner` (root on the iPad) and not writable by group or others, as are its
+    ///   Info.plist and the executable, so no other user can change what runs there;
+    /// - named in its Info.plist `CFBundleIdentifier`;
+    /// - a production id with an entry (id + path) in root's record of web apps.
     static func verifyPeerBundle(
         claimedAppId: String,
         executablePath: String,
+        allowLabClients: Bool = false,
+        applicationsFolder: String = applicationsFolder,
+        recordPath: String = recordFile,
+        owner: uid_t = 0,
         fileManager: FileManager = .default
     ) -> Bool {
-        guard isAllowedClientAppId(claimedAppId),
-              let bundlePath = appBundlePath(forExecutablePath: executablePath) else {
+        let production = isProductionClientAppId(claimedAppId)
+        guard isAllowedClientAppId(claimedAppId), production || allowLabClients,
+              let bundlePath = appBundlePath(forExecutablePath: executablePath),
+              let realFolder = realPath(applicationsFolder),
+              let realBundle = realPath(bundlePath),
+              let realExecutable = realPath(executablePath) else {
             return false
         }
-        guard let attrs = try? fileManager.attributesOfItem(atPath: bundlePath),
-              attrs[.type] as? FileAttributeType == .typeDirectory else {
+        let bundleName = (realBundle as NSString).lastPathComponent
+        let canonicalBundle = applicationsFolder + "/" + bundleName
+        // No link on the way to the bundle except the applications folder's own (/var/jb is one).
+        guard bundlePath == realBundle || bundlePath == canonicalBundle else {
             return false
         }
-        let infoPlistPath = (bundlePath as NSString).appendingPathComponent("Info.plist")
-        guard let plistAttrs = try? fileManager.attributesOfItem(atPath: infoPlistPath),
-              plistAttrs[.type] as? FileAttributeType == .typeRegular,
-              let data = try? Data(contentsOf: URL(fileURLWithPath: infoPlistPath)),
+        if production {
+            guard realBundle == realFolder + "/" + claimedAppId + ".app" else {
+                return false
+            }
+        } else {
+            guard (realBundle as NSString).deletingLastPathComponent == realFolder, bundleName.hasSuffix(".app") else {
+                return false
+            }
+        }
+        guard isOwnedFolder(canonicalBundle, owner: owner),
+              (realExecutable as NSString).deletingLastPathComponent == realBundle,
+              isOwnedFile(realExecutable, owner: owner) else {
+            return false
+        }
+        let infoPlistPath = realBundle + "/Info.plist"
+        guard isOwnedFile(infoPlistPath, owner: owner),
+              let data = fileManager.contents(atPath: infoPlistPath), data.count <= recordMaxBytes,
               let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
-              let bundleId = plist["CFBundleIdentifier"] as? String else {
+              plist["CFBundleIdentifier"] as? String == claimedAppId else {
             return false
         }
-        return bundleId == claimedAppId
+        guard production else {
+            return true
+        }
+        return recordHas(appId: claimedAppId, path: applicationsFolder + "/" + claimedAppId + ".app",
+                         recordPath: recordPath, owner: owner)
+    }
+
+    /// Root's record names this id at this path (WebAppRecord.h MSBDWebAppRecordHas): a regular
+    /// file, not a link, owned by `owner`, not writable by group or others, version 1.
+    static func recordHas(appId: String, path: String, recordPath: String = recordFile, owner: uid_t = 0) -> Bool {
+        let fd = open(recordPath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else {
+            return false
+        }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == owner,
+              (st.st_mode & (S_IWGRP | S_IWOTH)) == 0, st.st_size > 0, st.st_size <= off_t(recordMaxBytes) else {
+            return false
+        }
+        var data = Data(count: Int(st.st_size))
+        let got = data.withUnsafeMutableBytes { read(fd, $0.baseAddress, Int(st.st_size)) }
+        guard got == Int(st.st_size),
+              let record = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              (record["version"] as? NSNumber)?.intValue == 1,
+              let apps = record["apps"] as? [[String: Any]] else {
+            return false
+        }
+        return apps.contains { ($0["id"] as? String) == appId && ($0["path"] as? String) == path }
+    }
+
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else {
+            return nil
+        }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    /// A real folder (lstat: not a link) owned by `owner`, not writable by group or others.
+    private static func isOwnedFolder(_ path: String, owner: uid_t) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR && st.st_uid == owner
+            && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0
+    }
+
+    /// A regular file (lstat: not a link) owned by `owner`, not writable by group or others.
+    private static func isOwnedFile(_ path: String, owner: uid_t) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && st.st_uid == owner
+            && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0
     }
 
     private static func isLowercaseHex(_ byte: UInt8) -> Bool {
@@ -549,6 +629,289 @@ nonisolated final class SharedEngineSnapshotStore {
             return
         }
         try? fileManager.removeItem(at: targetURL)
+    }
+}
+
+// MARK: - Pending Website Data Clears
+
+/// One web app context whose website data must go: Delete Web App, Clear Website Data, or the
+/// root tool's `remove` verb while the host is not running. Written BEFORE the clear is
+/// dispatched, so a host that ends mid-clear dispatches it again at its next start.
+nonisolated struct SharedEnginePendingClear: Equatable {
+    let contextId: String
+    let appId: String?
+    let queuedAt: TimeInterval
+    /// Clear Website Data with the app kept open: the app's data made after the clear is its own.
+    var keepsSession: Bool
+    /// The host runs that dispatched it (at most `SharedEngineClearPolicy.maxRuns` kept).
+    var runs: [String]
+
+    func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = ["contextId": contextId, "queuedAt": queuedAt, "keepsSession": keepsSession, "runs": runs]
+        if let appId {
+            dict["appId"] = appId
+        }
+        return dict
+    }
+
+    init(contextId: String, appId: String?, queuedAt: TimeInterval, keepsSession: Bool, runs: [String] = []) {
+        self.contextId = contextId
+        self.appId = appId
+        self.queuedAt = queuedAt
+        self.keepsSession = keepsSession
+        self.runs = runs
+    }
+
+    init?(dictionary: [String: Any]) {
+        guard let contextId = dictionary["contextId"] as? String,
+              SharedEngineConfig.isValidSessionContextId(contextId) else {
+            return nil
+        }
+        let appId = dictionary["appId"] as? String
+        if let appId, SharedEngineConfig.sessionContextId(forAppId: appId) != contextId {
+            return nil
+        }
+        self.contextId = contextId
+        self.appId = appId
+        self.queuedAt = (dictionary["queuedAt"] as? NSNumber)?.doubleValue ?? 0
+        self.keepsSession = dictionary["keepsSession"] as? Bool ?? false
+        self.runs = ((dictionary["runs"] as? [String]) ?? []).filter { !$0.isEmpty && $0.count <= 64 }
+    }
+}
+
+/// `<pending-clears folder>/<gvctx...>.json`, one file per context, so the host and the root tool
+/// never write the same file. The root tool writes its files as mobile, mode 0600.
+nonisolated final class SharedEnginePendingClears {
+    static let maxEntries = 256
+    static let maxFileBytes = 4096
+    let directoryURL: URL
+    private let fileManager: FileManager
+
+    init(directoryPath: String, fileManager: FileManager = .default) {
+        self.directoryURL = URL(fileURLWithPath: directoryPath, isDirectory: true)
+        self.fileManager = fileManager
+    }
+
+    func fileURL(contextId: String) -> URL? {
+        guard SharedEngineConfig.isValidSessionContextId(contextId) else {
+            return nil
+        }
+        return directoryURL.appendingPathComponent("\(contextId).json", isDirectory: false)
+    }
+
+    /// Records a clear (merged with one already there: it keeps the session only if both do).
+    @discardableResult
+    func add(contextId: String, appId: String?, keepsSession: Bool, now: TimeInterval) -> SharedEnginePendingClear? {
+        guard fileURL(contextId: contextId) != nil else {
+            return nil
+        }
+        if let appId, SharedEngineConfig.sessionContextId(forAppId: appId) != contextId {
+            return nil
+        }
+        var entry = SharedEnginePendingClear(contextId: contextId, appId: appId, queuedAt: now, keepsSession: keepsSession)
+        if let existing = load(contextId: contextId) {
+            entry = SharedEnginePendingClear(contextId: contextId, appId: appId ?? existing.appId, queuedAt: existing.queuedAt,
+                                             keepsSession: existing.keepsSession && keepsSession, runs: existing.runs)
+        } else if all().count >= Self.maxEntries {
+            return nil
+        }
+        return save(entry) ? entry : nil
+    }
+
+    @discardableResult
+    func save(_ entry: SharedEnginePendingClear) -> Bool {
+        guard let url = fileURL(contextId: entry.contextId) else {
+            return false
+        }
+        if !fileManager.fileExists(atPath: directoryURL.path) {
+            try? fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true,
+                                             attributes: [.posixPermissions: 0o700])
+        }
+        guard let attrs = try? fileManager.attributesOfItem(atPath: directoryURL.path),
+              attrs[.type] as? FileAttributeType == .typeDirectory,
+              let data = try? JSONSerialization.data(withJSONObject: entry.toDictionary(), options: [.sortedKeys]) else {
+            return false
+        }
+        guard (try? data.write(to: url, options: .atomic)) != nil else {
+            return false
+        }
+        try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return true
+    }
+
+    func load(contextId: String) -> SharedEnginePendingClear? {
+        guard let url = fileURL(contextId: contextId),
+              let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              ((attrs[.size] as? NSNumber)?.intValue ?? Int.max) <= Self.maxFileBytes,
+              let data = try? Data(contentsOf: url),
+              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+              let entry = SharedEnginePendingClear(dictionary: json),
+              entry.contextId == contextId else {
+            return nil
+        }
+        return entry
+    }
+
+    /// Every good entry, oldest first. A file that is not a good entry for its own name is skipped.
+    func all() -> [SharedEnginePendingClear] {
+        guard let names = try? fileManager.contentsOfDirectory(atPath: directoryURL.path) else {
+            return []
+        }
+        var entries: [SharedEnginePendingClear] = []
+        for name in names where name.hasSuffix(".json") {
+            if let entry = load(contextId: String(name.dropLast(5))) {
+                entries.append(entry)
+            }
+        }
+        return entries.sorted { ($0.queuedAt, $0.contextId) < ($1.queuedAt, $1.contextId) }
+    }
+
+    func remove(contextId: String) {
+        guard let url = fileURL(contextId: contextId) else {
+            return
+        }
+        try? fileManager.removeItem(at: url)
+    }
+}
+
+/// When a dispatched clear is done, and when the idle host may exit.
+nonisolated enum SharedEngineClearPolicy {
+    /// Gecko clears cookies, site data and QuotaManager storage asynchronously and its handler
+    /// never answers (GeckoViewStorageController.clearSessionContextData). The host keeps
+    /// running at least this long after it dispatched a clear.
+    static let settleSeconds: TimeInterval = 5
+    /// A context whose data still shows after this many host runs is dropped with a log line.
+    static let maxRuns = 6
+
+    /// Seconds until the idle host may exit (0: now). Never within `settleSeconds` of a clear
+    /// it dispatched.
+    static func exitDelay(now: TimeInterval, lastClearDispatchedAt: TimeInterval?) -> TimeInterval {
+        guard let last = lastClearDispatchedAt else {
+            return 0
+        }
+        return max(0, last + settleSeconds - now)
+    }
+
+    nonisolated enum Verdict: Equatable {
+        case keep
+        case drop(String)
+    }
+
+    /// - dispatchedAt: when THIS host run dispatched the entry (nil: not yet in this run).
+    /// - residue: rows / folders of the context still in the profile (nil: could not tell).
+    /// - openedAfterDispatch: the context's app attached after the dispatch in this run.
+    static func verdict(for entry: SharedEnginePendingClear, dispatchedAt: TimeInterval?, now: TimeInterval,
+                        residue: Int?, openedAfterDispatch: Bool) -> Verdict {
+        guard let dispatchedAt, now - dispatchedAt >= settleSeconds else {
+            return .keep
+        }
+        if openedAfterDispatch {
+            return .drop("the app opened again after the clear; its new data is its own")
+        }
+        if entry.keepsSession {
+            return .drop("cleared with the app open; settled")
+        }
+        if residue == 0 {
+            return .drop("none of the context's data is left")
+        }
+        if entry.runs.count >= maxRuns {
+            return .drop("still \(residue.map(String.init) ?? "unknown") items after \(entry.runs.count) host runs; given up")
+        }
+        return .keep
+    }
+}
+
+/// What of one context is still in a Gecko profile: cookies and permissions rows whose origin
+/// attributes name the context, and QuotaManager origin folders (IndexedDB, Cache API, local
+/// storage) with it in their name. Gecko writes the context into the origin suffix as
+/// `geckoViewUserContextId=<id>` (OriginAttributes; both spellings are matched).
+nonisolated enum SharedEngineResidue {
+    static func mentions(_ text: String, contextId: String) -> Bool {
+        for key in ["geckoViewUserContextId=", "geckoViewSessionContextId="] {
+            var range = text.startIndex..<text.endIndex
+            let needle = key + contextId
+            while let found = text.range(of: needle, range: range) {
+                if found.upperBound == text.endIndex || text[found.upperBound] == "&" {
+                    return true
+                }
+                range = found.upperBound..<text.endIndex
+            }
+        }
+        return false
+    }
+
+    /// Items of the context left in one profile folder; nil when a store could not be read.
+    static func count(profile: URL, contextId: String, fileManager: FileManager = .default) -> Int? {
+        var total = 0
+        for (file, table, column) in [("cookies.sqlite", "moz_cookies", "originAttributes"),
+                                      ("permissions.sqlite", "moz_perms", "origin")] {
+            let path = profile.appendingPathComponent(file).path
+            guard fileManager.fileExists(atPath: path) else {
+                continue
+            }
+            guard let values = SharedEngineSQLite.column(path: path, table: table, column: column) else {
+                return nil
+            }
+            total += values.filter { mentions($0, contextId: contextId) }.count
+        }
+        for repository in ["default", "temporary"] {
+            let folder = profile.appendingPathComponent("storage", isDirectory: true)
+                .appendingPathComponent(repository, isDirectory: true)
+            let names = (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
+            total += names.filter { mentions($0, contextId: contextId) }.count
+        }
+        return total
+    }
+
+    /// Over every profile in profiles.ini; nil when any store could not be read.
+    static func count(profilesDirectory: URL, contextId: String, fileManager: FileManager = .default) -> Int? {
+        guard let text = try? String(contentsOf: profilesDirectory.appendingPathComponent("profiles.ini"), encoding: .utf8) else {
+            return 0
+        }
+        var total = 0
+        for path in SiteModeMemory.profilePaths(profilesIni: text) {
+            guard let n = count(profile: profilesDirectory.appendingPathComponent(path, isDirectory: true),
+                                contextId: contextId, fileManager: fileManager) else {
+                return nil
+            }
+            total += n
+        }
+        return total
+    }
+}
+
+/// One text column of one table, read-only (the profile's own sqlite files, while Gecko may
+/// have them open). nil when the file or table cannot be read.
+nonisolated enum SharedEngineSQLite {
+    static func column(path: String, table: String, column: String) -> [String]? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            sqlite3_close(db)
+            return nil
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 500)
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT \(column) FROM \(table)", -1, &statement, nil) == SQLITE_OK, let statement else {
+            return nil
+        }
+        defer { sqlite3_finalize(statement) }
+        var values: [String] = []
+        while true {
+            let rc = sqlite3_step(statement)
+            if rc == SQLITE_DONE {
+                return values
+            }
+            guard rc == SQLITE_ROW else {
+                return nil
+            }
+            if let text = sqlite3_column_text(statement, 0) {
+                values.append(String(cString: text))
+            } else {
+                values.append("")
+            }
+        }
     }
 }
 

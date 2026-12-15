@@ -40,7 +40,17 @@ final class SiteModeMemoryController: NSObject {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(handleChildProcessNotification(_:)),
                            name: .geckoRuntimeChildProcessDidStart, object: nil)
-        guard !isHost else {
+        if isHost {
+            // In shared engine host mode, children follow the host's own state
+            // too, so P10 re-checks after each of the host's state changes and memory warnings
+            // (A4 is the site apps' business, not the headless host's). The host also asks for
+            // re-checks on every attach, detach and engine foreground change
+            // (SharedEngineHostController.synchronizeHostLifecycle).
+            for name in [UIApplication.willResignActiveNotification, UIApplication.didBecomeActiveNotification,
+                         UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification,
+                         UIApplication.didReceiveMemoryWarningNotification] {
+                center.addObserver(self, selector: #selector(hostApplicationStateChanged(_:)), name: name, object: nil)
+            }
             return
         }
         center.addObserver(self, selector: #selector(applicationWillResignActive),
@@ -68,6 +78,12 @@ final class SiteModeMemoryController: NSObject {
         let limit = SiteModeMemory.jetsamLimitMB(processType: processType, physicalMemoryMB: memoryMB)
         setJetsamTaskLimit(pid, Int32(limit))
         SiteModeChildLimits.shared.childStarted(pid: pid, processType: processType, limitMB: limit)
+    }
+
+    // MARK: - P10 after each state change of the shared engine host
+
+    @objc private func hostApplicationStateChanged(_ notification: Notification) {
+        SiteModeChildLimits.shared.stateChanged("host: \(notification.name.rawValue)")
     }
 
     // MARK: - A4 (and P10 after each state change)

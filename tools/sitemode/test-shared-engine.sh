@@ -4,7 +4,8 @@
 # snapshot persistence and session lifecycle:
 #   browser/Reynard/Client/SiteMode/SiteModeMemory.swift
 #   browser/Reynard/Client/SharedEngine/SharedEngineProtocol.swift
-# built with tests/shared-engine-test.swift and run on macOS.
+# built with tests/shared-engine-test.swift and run on macOS; then tests/wiring-test.sh (P10's
+# re-checks and clear/exit wiring in host mode).
 # Swift before 6.2 does not accept `nonisolated` on a type declaration, so it is stripped from
 # the temporary copies compiled here.
 
@@ -29,3 +30,4 @@ swiftc -O -o "$WORK/shared-engine-test" \
 
 chmod +x "$WORK/shared-engine-test"
 "$WORK/shared-engine-test"
+"$SCRIPT_DIR/tests/wiring-test.sh"

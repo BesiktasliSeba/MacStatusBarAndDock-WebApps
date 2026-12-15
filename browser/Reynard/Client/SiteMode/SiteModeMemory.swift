@@ -87,13 +87,14 @@ nonisolated enum SiteModeMemory {
 
     static let defaultPrefsFileName = "0-webapps.js"
 
-    private static func file(_ function: String, header: String) -> String {
+    static func file(_ function: String, header: String, prefs list: [Pref] = prefs,
+                     writtenBy: String = "see SiteModeMemory.swift") -> String {
         var lines = [
             "// \(header)",
-            "// Written by MacStatusBar&Dock's web apps (site mode); see SiteModeMemory.swift.",
+            "// Written by MacStatusBar&Dock's web apps (site mode); \(writtenBy).",
         ]
         var lastCut = ""
-        for pref in prefs {
+        for pref in list {
             if pref.cut != lastCut {
                 lines.append("// \(pref.cut)")
                 lastCut = pref.cut
@@ -329,14 +330,16 @@ nonisolated enum SiteModeMemory {
     /// Writes user.js into every profile listed in `profilesDirectory`'s profiles.ini.
     /// Returns the number of profiles written. A profile folder that is a link, or is not a
     /// folder, is left alone. Nothing happens before the app's first launch (no profile yet).
+    /// `list` / `content`: the shared engine host writes its own table through this same
+    /// writer, so a pref dropped from either table also leaves prefs.js.
     @discardableResult
-    static func writeUserPrefs(profilesDirectory: URL, fileManager: FileManager = .default) -> Int {
+    static func writeUserPrefs(profilesDirectory: URL, prefs list: [Pref] = prefs, content: String = userPrefsFile,
+                               fileManager: FileManager = .default) -> Int {
         let ini = profilesDirectory.appendingPathComponent("profiles.ini")
         guard let text = try? String(contentsOf: ini, encoding: .utf8) else {
             return 0
         }
-        let names = prefs.map(\.name)
-        let content = userPrefsFile
+        let names = list.map(\.name)
         var written = 0
         for path in profilePaths(profilesIni: text) {
             let profile = profilesDirectory.appendingPathComponent(path, isDirectory: true)

@@ -31,6 +31,17 @@ final class SharedEngineHostController: NSObject {
     private var hostedSessions: [String: HostedWebSession] = [:]
     private var isEngineMarkedForeground = false
 
+    // Pending website data clears outlive this run until they are verified done.
+    private lazy var pendingClears = SharedEnginePendingClears(
+        directoryPath: SharedEngineConfig.pendingClearsDirectory()
+    )
+    private let runId = UUID().uuidString
+    private var clearsDispatchedAt: [String: TimeInterval] = [:]
+    private var openedAfterClear: Set<String> = []
+    private var lastClearDispatchedAt: TimeInterval?
+    private var clearSettleScheduled = false
+    private var exitRecheckScheduled = false
+
     private final class ClientConnection {
         let id: UInt64
         let peerPid: Int32
@@ -58,6 +69,10 @@ final class SharedEngineHostController: NSObject {
         guard SharedEngineConfig.isEnabled(), listener == nil else {
             return
         }
+
+        // Before the first attach: every clear a previous run did not finish, and every one the
+        // root tool queued while no host ran.
+        dispatchPendingClears()
 
         let socketPath = SharedEngineConfig.socketPath()
         listener = SEUnixSocketListener(
@@ -315,12 +330,12 @@ final class SharedEngineHostController: NSObject {
 
         case "clearData":
             let closeAfter = message["includeSessionClose"] as? Bool ?? false
-            hosted.clearSessionContextData()
-            snapshotStore.remove(appId: appId)
             if closeAfter {
-                closeHostedSessionImmediately(appId: appId, clearStorage: false)
+                closeHostedSessionImmediately(appId: appId, clearStorage: true)
                 connection.attachedAppId = nil
                 disconnect(connection)
+            } else {
+                clearWebsiteData(contextId: hosted.sessionContextId, appId: appId, keepsSession: true)
             }
 
         case "promptReply":
@@ -356,7 +371,8 @@ final class SharedEngineHostController: NSObject {
               SharedEngineConfig.isAllowedClientAppId(appId),
               SharedEngineConfig.verifyPeerBundle(
                 claimedAppId: appId,
-                executablePath: connection.executablePath
+                executablePath: connection.executablePath,
+                allowLabClients: SharedEngineConfig.allowsLabClients()
               ),
               let startURLString = message["startURL"] as? String,
               let startURL = URL(string: startURLString),
@@ -401,6 +417,15 @@ final class SharedEngineHostController: NSObject {
         }
 
         connection.attachedAppId = appId
+        let contextId = outcome.descriptor.sessionContextId
+        if let entry = pendingClears.load(contextId: contextId) {
+            // Queued while this host ran (the root tool): the clear goes before the session's own
+            // loads; what the app stores after it is its own.
+            if clearsDispatchedAt[contextId] == nil {
+                dispatchClear(entry)
+            }
+            openedAfterClear.insert(contextId)
+        }
         synchronizeHostLifecycle()
 
         let hosted: HostedWebSession
@@ -458,17 +483,101 @@ final class SharedEngineHostController: NSObject {
 
     private func closeHostedSessionImmediately(appId: String, clearStorage: Bool) {
         let removed = registry.closeImmediately(appId: appId)
-        if let hosted = hostedSessions.removeValue(forKey: appId) {
-            if clearStorage {
-                hosted.clearSessionContextData()
-                snapshotStore.remove(appId: appId)
-            }
-            hosted.close()
-        } else if clearStorage, let contextId = removed?.sessionContextId {
-            GeckoStorageController.clearSessionContextData(contextId: contextId)
-            snapshotStore.remove(appId: appId)
+        let hosted = hostedSessions.removeValue(forKey: appId)
+        // The session closes first, so nothing it still saves comes after the clear.
+        hosted?.close()
+        if clearStorage,
+           let contextId = hosted?.sessionContextId ?? removed?.sessionContextId
+               ?? SharedEngineConfig.sessionContextId(forAppId: appId) {
+            clearWebsiteData(contextId: contextId, appId: appId, keepsSession: false)
         }
         synchronizeHostLifecycle()
+    }
+
+    // MARK: - Website data clears
+
+    /// Every pending clear not yet dispatched in this run.
+    private func dispatchPendingClears() {
+        for entry in pendingClears.all() where clearsDispatchedAt[entry.contextId] == nil {
+            dispatchClear(entry)
+        }
+    }
+
+    /// Records the clear first (so a host that ends mid-clear repeats it at its next start),
+    /// then dispatches it.
+    private func clearWebsiteData(contextId: String, appId: String?, keepsSession: Bool) {
+        if let entry = pendingClears.add(contextId: contextId, appId: appId, keepsSession: keepsSession,
+                                         now: Date().timeIntervalSince1970) {
+            dispatchClear(entry)
+            return
+        }
+        NSLog("SharedEngine: could not record the clear of %@; clearing without a record", contextId)
+        dispatchClear(SharedEnginePendingClear(contextId: contextId, appId: appId,
+                                               queuedAt: Date().timeIntervalSince1970, keepsSession: keepsSession),
+                      record: false)
+    }
+
+    /// GeckoView:ClearSessionContextData is one-way (its handler never answers), so the host
+    /// keeps running SharedEngineClearPolicy.settleSeconds after it and then checks the profile.
+    private func dispatchClear(_ entry: SharedEnginePendingClear, record: Bool = true) {
+        GeckoStorageController.clearSessionContextData(contextId: entry.contextId)
+        if let appId = entry.appId {
+            snapshotStore.remove(appId: appId)
+        }
+        let now = Date().timeIntervalSince1970
+        clearsDispatchedAt[entry.contextId] = now
+        openedAfterClear.remove(entry.contextId)
+        lastClearDispatchedAt = now
+        if record, !entry.runs.contains(runId) {
+            var updated = entry
+            updated.runs = Array((entry.runs + [runId]).suffix(SharedEngineClearPolicy.maxRuns))
+            pendingClears.save(updated)
+        }
+        NSLog("SharedEngine: website data of %@ cleared (%@)", entry.contextId,
+              entry.keepsSession ? "app kept open" : "app gone")
+        scheduleClearSettle()
+    }
+
+    private func scheduleClearSettle() {
+        guard !clearSettleScheduled else {
+            return
+        }
+        clearSettleScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + SharedEngineClearPolicy.settleSeconds + 0.25) { [weak self] in
+            guard let self else {
+                return
+            }
+            self.clearSettleScheduled = false
+            self.settlePendingClears()
+            self.synchronizeHostLifecycle()
+        }
+    }
+
+    /// Drops the entries that are done (SharedEngineClearPolicy.verdict); the rest stay for the
+    /// next start, which dispatches them again (the clear is idempotent).
+    private func settlePendingClears() {
+        dispatchPendingClears()
+        let now = Date().timeIntervalSince1970
+        let profiles = SiteModeMemory.profilesDirectory()
+        for entry in pendingClears.all() {
+            let dispatchedAt = clearsDispatchedAt[entry.contextId]
+            let opened = openedAfterClear.contains(entry.contextId)
+            let residue = (opened || entry.keepsSession) ? nil
+                : profiles.flatMap { SharedEngineResidue.count(profilesDirectory: $0, contextId: entry.contextId) }
+            switch SharedEngineClearPolicy.verdict(for: entry, dispatchedAt: dispatchedAt, now: now,
+                                                   residue: residue, openedAfterDispatch: opened) {
+            case .keep:
+                if let dispatchedAt, now - dispatchedAt < SharedEngineClearPolicy.settleSeconds {
+                    scheduleClearSettle()
+                } else {
+                    NSLog("SharedEngine: %@ still has %@ items after the clear; kept for the next start",
+                          entry.contextId, residue.map(String.init) ?? "unknown")
+                }
+            case .drop(let why):
+                pendingClears.remove(contextId: entry.contextId)
+                NSLog("SharedEngine: clear of %@ done: %@", entry.contextId, why)
+            }
+        }
     }
 
     private func sweepExpiredSessions() {
@@ -492,16 +601,43 @@ final class SharedEngineHostController: NSObject {
             isEngineMarkedForeground = wantsForeground
             SESetGeckoAppShellForeground(wantsForeground, wantsForeground)
         }
+        // P10: an attach, a detach, a closed session and the engine's foreground
+        // change all move the engine's children in RunningBoard, which can put its own limit back.
+        // The children's RunningBoard monitors catch that too; these re-checks are the net.
+        SiteModeChildLimits.shared.stateChanged(wantsForeground ? "host sessions changed (engine in front)"
+                                                                : "host sessions changed (engine in the back)")
 
         if registry.shouldExitWhenIdle && connections.isEmpty && hostedSessions.isEmpty {
+            // Never exit within the settle time of a clear this run dispatched.
+            let delay = SharedEngineClearPolicy.exitDelay(now: Date().timeIntervalSince1970,
+                                                          lastClearDispatchedAt: lastClearDispatchedAt)
+            if delay > 0 {
+                if !exitRecheckScheduled {
+                    exitRecheckScheduled = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.05) { [weak self] in
+                        self?.exitRecheckScheduled = false
+                        self?.synchronizeHostLifecycle()
+                    }
+                }
+                return
+            }
+            settlePendingClears()
             listener?.stop()
             listener = nil
             graceSweepTimer?.invalidate()
             graceSweepTimer = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                exit(0)
+                Self.endIdleHost()
             }
         }
+    }
+
+    /// The idle host ends with `_exit`, Gecko's own immediate-exit path, not
+    /// `exit`, which would run atexit handlers and C++ static destructors while Gecko's threads
+    /// still run. Everything the host keeps is already on disk here: the sessions' snapshots
+    /// were saved when they closed, and every clear had its settle time.
+    private static func endIdleHost() -> Never {
+        _exit(0)
     }
 }
 
@@ -782,10 +918,6 @@ private final class HostedWebSession: NavigationDelegate, ContentDelegate, Progr
         default:
             break
         }
-    }
-
-    func clearSessionContextData() {
-        GeckoStorageController.clearSessionContextData(contextId: sessionContextId)
     }
 
     func flushAndSaveSnapshot() {
