@@ -11,9 +11,9 @@ pref("dom.ipc.processCount", 1);
 pref("apz.y_stationary_size_multiplier", "1.5");
 pref("apz.y_skate_size_multiplier", "1.5");
 // P5 fewer spare compositor surfaces
-pref("gfx.webrender.compositor.surface-pool-size", 10);
-// P6 decoded images: 128 MB at most
-pref("image.mem.surfacecache.max_size_kb", 131072);
+pref("gfx.webrender.compositor.surface-pool-size", 4);
+// P6 decoded images: 64 MB at most
+pref("image.mem.surfacecache.max_size_kb", 65536);
 // P6 decoded images expire after 30 s
 pref("image.mem.surfacecache.min_expiration_ms", 30000);
 // P7 two pages kept for Back
@@ -26,6 +26,18 @@ pref("gfx.canvas.accelerated.reserve-empty-cache", 16);
 // Telemetry off
 pref("toolkit.telemetry.enabled", false);
 pref("datareporting.healthreport.uploadEnabled", false);
+// P11 media decoding in the content process
+pref("media.rdd-process.enabled", false);
+pref("media.utility-process.enabled", false);
+// P12 smaller JavaScript heap growth
+pref("javascript.options.mem.gc_balanced_heap_limits", true);
+pref("javascript.options.mem.gc_low_frequency_heap_growth", 120);
+pref("javascript.options.mem.gc_high_frequency_large_heap_growth", 120);
+// P13 smaller font word cache
+pref("gfx.font_rendering.wordcache.maxentries", 2000);
+// P14 smaller compositor tiles and texture pages
+pref("gfx.webrender.picture-tile-width", 512);
+pref("gfx.webrender.max-shared-surface-size", 1024);
 // No system add-on or add-on update traffic
 pref("extensions.systemAddon.update.enabled", false);
 pref("extensions.getAddons.cache.enabled", false);

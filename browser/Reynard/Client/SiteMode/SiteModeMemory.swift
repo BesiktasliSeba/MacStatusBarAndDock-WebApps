@@ -58,7 +58,7 @@ nonisolated enum SiteModeMemory {
         let cut: String
     }
 
-    /// The cuts P1-P9, and telemetry off.
+    /// The cuts P1-P9 and P11-P14, telemetry off, and no add-on update traffic.
     static let prefs: [Pref] = [
         Pref(name: "dom.ipc.processPrelaunch.enabled", value: .bool(false), cut: "P1 no spare content process"),
         Pref(name: "network.process.enabled", value: .bool(false), cut: "P2 networking in the parent, no socket process"),
@@ -66,8 +66,8 @@ nonisolated enum SiteModeMemory {
         Pref(name: "dom.ipc.processCount", value: .int(1), cut: "P3 one content process for the app's site"),
         Pref(name: "apz.y_stationary_size_multiplier", value: .float("1.5"), cut: "P4 smaller painted area around the screen"),
         Pref(name: "apz.y_skate_size_multiplier", value: .float("1.5"), cut: "P4 smaller painted area around the screen"),
-        Pref(name: "gfx.webrender.compositor.surface-pool-size", value: .int(10), cut: "P5 fewer spare compositor surfaces"),
-        Pref(name: "image.mem.surfacecache.max_size_kb", value: .int(131072), cut: "P6 decoded images: 128 MB at most"),
+        Pref(name: "gfx.webrender.compositor.surface-pool-size", value: .int(4), cut: "P5 fewer spare compositor surfaces"),
+        Pref(name: "image.mem.surfacecache.max_size_kb", value: .int(65536), cut: "P6 decoded images: 64 MB at most"),
         Pref(name: "image.mem.surfacecache.min_expiration_ms", value: .int(30000), cut: "P6 decoded images expire after 30 s"),
         Pref(name: "browser.sessionhistory.max_total_viewers", value: .int(2), cut: "P7 two pages kept for Back"),
         Pref(name: "browser.cache.memory.capacity", value: .int(8192), cut: "P8 8 MB memory cache"),
@@ -75,6 +75,16 @@ nonisolated enum SiteModeMemory {
         Pref(name: "gfx.canvas.accelerated.reserve-empty-cache", value: .int(16), cut: "P9 smaller canvas cache"),
         Pref(name: "toolkit.telemetry.enabled", value: .bool(false), cut: "Telemetry off"),
         Pref(name: "datareporting.healthreport.uploadEnabled", value: .bool(false), cut: "Telemetry off"),
+        // The media decoder process (RDD, ~15 MB in every app) and the utility processes (two on a video site,
+        // ~29 MB) are left out: the site's own content process decodes its media.
+        Pref(name: "media.rdd-process.enabled", value: .bool(false), cut: "P11 media decoding in the content process"),
+        Pref(name: "media.utility-process.enabled", value: .bool(false), cut: "P11 media decoding in the content process"),
+        Pref(name: "javascript.options.mem.gc_balanced_heap_limits", value: .bool(true), cut: "P12 smaller JavaScript heap growth"),
+        Pref(name: "javascript.options.mem.gc_low_frequency_heap_growth", value: .int(120), cut: "P12 smaller JavaScript heap growth"),
+        Pref(name: "javascript.options.mem.gc_high_frequency_large_heap_growth", value: .int(120), cut: "P12 smaller JavaScript heap growth"),
+        Pref(name: "gfx.font_rendering.wordcache.maxentries", value: .int(2000), cut: "P13 smaller font word cache"),
+        Pref(name: "gfx.webrender.picture-tile-width", value: .int(512), cut: "P14 smaller compositor tiles and texture pages"),
+        Pref(name: "gfx.webrender.max-shared-surface-size", value: .int(1024), cut: "P14 smaller compositor tiles and texture pages"),
         // Besides the site, the engine's defaults asked Mozilla's update server (aus5) for system add-ons of a
         // desktop "Darwin_aarch64" build and fetched add-on metadata (services.addons). A web app has no add-ons
         // and the engine is updated only by its own delivery, so these are off. Kept on purpose: DNS over HTTPS

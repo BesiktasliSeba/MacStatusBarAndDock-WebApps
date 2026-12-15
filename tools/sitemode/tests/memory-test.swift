@@ -38,8 +38,8 @@ let expected: [String: String] = [
     "dom.ipc.processCount": "1",
     "apz.y_stationary_size_multiplier": "\"1.5\"",
     "apz.y_skate_size_multiplier": "\"1.5\"",
-    "gfx.webrender.compositor.surface-pool-size": "10",
-    "image.mem.surfacecache.max_size_kb": "131072",
+    "gfx.webrender.compositor.surface-pool-size": "4",
+    "image.mem.surfacecache.max_size_kb": "65536",
     "image.mem.surfacecache.min_expiration_ms": "30000",
     "browser.sessionhistory.max_total_viewers": "2",
     "browser.cache.memory.capacity": "8192",
@@ -50,10 +50,18 @@ let expected: [String: String] = [
     "extensions.systemAddon.update.enabled": "false",
     "extensions.getAddons.cache.enabled": "false",
     "extensions.update.enabled": "false",
+    "media.rdd-process.enabled": "false",
+    "media.utility-process.enabled": "false",
+    "javascript.options.mem.gc_balanced_heap_limits": "true",
+    "javascript.options.mem.gc_low_frequency_heap_growth": "120",
+    "javascript.options.mem.gc_high_frequency_large_heap_growth": "120",
+    "gfx.font_rendering.wordcache.maxentries": "2000",
+    "gfx.webrender.picture-tile-width": "512",
+    "gfx.webrender.max-shared-surface-size": "1024",
 ]
 let names = SiteModeMemory.prefs.map(\.name)
 check(Set(names).count == names.count, "each pref is listed once")
-check(Set(names) == Set(expected.keys), "the prefs are P1-P9, telemetry off and add-on update traffic off, nothing else")
+check(Set(names) == Set(expected.keys), "the prefs are P1-P9, P11-P14, telemetry off and add-on update traffic off, nothing else")
 
 // Engine traffic that is not the site: a 10-minute network log capture saw aus5.mozilla.org (system add-on update,
 // ProductAddonChecker) and services.addons.mozilla.org (add-on metadata, AddonRepository) at +31 s: both off in the file.
