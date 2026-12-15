@@ -47,10 +47,25 @@ let expected: [String: String] = [
     "gfx.canvas.accelerated.reserve-empty-cache": "16",
     "toolkit.telemetry.enabled": "false",
     "datareporting.healthreport.uploadEnabled": "false",
+    "extensions.systemAddon.update.enabled": "false",
+    "extensions.getAddons.cache.enabled": "false",
+    "extensions.update.enabled": "false",
 ]
 let names = SiteModeMemory.prefs.map(\.name)
 check(Set(names).count == names.count, "each pref is listed once")
-check(Set(names) == Set(expected.keys), "the prefs are P1-P9 and telemetry off, nothing else")
+check(Set(names) == Set(expected.keys), "the prefs are P1-P9, telemetry off and add-on update traffic off, nothing else")
+
+// Engine traffic that is not the site: a 10-minute network log capture saw aus5.mozilla.org (system add-on update,
+// ProductAddonChecker) and services.addons.mozilla.org (add-on metadata, AddonRepository) at +31 s: both off in the file.
+let addonTrafficOff = ["extensions.systemAddon.update.enabled", "extensions.getAddons.cache.enabled", "extensions.update.enabled"]
+for name in addonTrafficOff {
+    check(SiteModeMemory.defaultPrefsFile.contains("pref(\"\(name)\", false);"), "\(name) is off in the engine defaults file")
+}
+// Kept on purpose (security, privacy or Reynard's own settings): no cut may touch them.
+let keptTrafficPrefixes = ["network.trr.", "doh-rollout.", "browser.region.", "network.connectivity-service.", "services.settings.",
+                           "security.", "extensions.blocklist.", "browser.safebrowsing.", "privacy.trackingprotection."]
+check(!names.contains { name in keptTrafficPrefixes.contains { name.hasPrefix($0) } },
+      "DoH, region, connectivity checks, Remote Settings, security and tracking protection prefs are left to the engine")
 for pref in SiteModeMemory.prefs {
     check(expected[pref.name] == pref.value.literal, "\(pref.name) = \(pref.value.literal)")
 }
@@ -66,13 +81,113 @@ check(SiteModeMemory.runtimeDefaults["apz.y_skate_size_multiplier"] as? String =
 // P10.
 let limits: [(String, Int, Int)] = [
     ("tab", 2048, 512), ("tab", 4096, 1024), ("tab", 8192, 1536), ("tab", 16384, 1536),
-    ("gpu", 2048, 256), ("gpu", 4096, 512), ("gpu", 8192, 768), ("gpu", 16384, 768),
+    ("gpu", 2048, 384), ("gpu", 3072, 384), ("gpu", 4096, 512), ("gpu", 6144, 768), ("gpu", 8192, 768), ("gpu", 16384, 768),
     ("socket", 8192, 256), ("rdd", 4096, 256), ("utility", 2048, 256), ("", 4096, 256),
 ]
 for (type, memory, limit) in limits {
     check(SiteModeMemory.jetsamLimitMB(processType: type, physicalMemoryMB: memory) == limit,
           "P10: a \(type.isEmpty ? "child of unknown type" : type) process on \(memory) MB gets \(limit) MB")
 }
+
+// P10 after RunningBoard: read back, set again, only the app's own children.
+// Paths as the kernel reports them on a rootless jailbreak (/var/jb is a link into /private/preboot).
+let plugIns = "/private/preboot/ABC123/jb-x/procursus/Applications/Site.app/PlugIns"
+let helper = plugIns + "/Reynard Helper.appex/Site Helper"
+typealias Limits = SiteModeMemory.JetsamLimits
+let p10Cases: [(String, Int, Limits?, String?, String, SiteModeMemory.ChildLimitAction)] = [
+    ("own limit kept", 256, Limits(active: 256, inactive: 256), helper, plugIns, .keep),
+    ("RunningBoard's entitled limit (4.5 GB) on a 6 GB iPad", 256, Limits(active: 4608, inactive: 4608), helper, plugIns, .set),
+    ("RunningBoard's entitled limit (3 GB) on a 4 GB iPad", 993, Limits(active: 3072, inactive: 3072), helper, plugIns, .set),
+    ("Reynard's own 75 % before site mode's", 708, Limits(active: 4250, inactive: 4250), helper, plugIns, .set),
+    ("only the inactive limit differs", 496, Limits(active: 496, inactive: 3072), helper, plugIns, .set),
+    ("no limit (-1)", 256, Limits(active: -1, inactive: -1), helper, plugIns, .set),
+    ("the kernel did not say", 256, nil, helper, plugIns, .set),
+    ("the child ended (no path)", 256, Limits(active: 4608, inactive: 4608), nil, plugIns, .forget),
+    ("the number now belongs to another app", 256, Limits(active: 4608, inactive: 4608),
+     "/private/preboot/ABC123/jb-x/procursus/Applications/Other.app/PlugIns/Reynard Helper.appex/Other Helper", plugIns, .forget),
+    ("a folder that only starts like ours", 256, Limits(active: 4608, inactive: 4608),
+     "/private/preboot/ABC123/jb-x/procursus/Applications/Site.app/PlugIns2/x", plugIns, .forget),
+    ("a system process", 256, Limits(active: 4608, inactive: 4608), "/usr/libexec/runningboardd", plugIns, .forget),
+    ("a path that climbs out with ..", 256, Limits(active: 4608, inactive: 4608), plugIns + "/../../Other.app/x", plugIns, .forget),
+    ("the folder itself", 256, Limits(active: 4608, inactive: 4608), plugIns, plugIns, .forget),
+    ("no PlugIns folder known", 256, Limits(active: 4608, inactive: 4608), helper, "", .forget),
+    ("/var and /private/var name the same folder", 1416,
+     Limits(active: 4608, inactive: 4608), "/private/var/containers/Bundle/Application/X/Site.app/PlugIns/H.appex/H",
+     "/var/containers/Bundle/Application/X/Site.app/PlugIns/", .set),
+]
+for (what, want, current, path, folder, expected) in p10Cases {
+    check(SiteModeMemory.childLimitAction(wantMB: want, current: current, executablePath: path, plugInsPath: folder) == expected,
+          "P10 after RunningBoard: \(what) -> \(expected)")
+}
+let childDelays = SiteModeMemory.childCheckDelays
+let stateDelays = SiteModeMemory.stateChangeCheckDelays
+check(childDelays == childDelays.sorted() && Set(childDelays).count == childDelays.count && childDelays.first! > 0
+      && childDelays.first! <= 0.25 && childDelays.last! >= 4 && childDelays.last! <= 10 && childDelays.count <= 8,
+      "P10: a new child is read back from 0.25 s to between 4 and 10 s, at most 8 times, then nothing")
+check(stateDelays == stateDelays.sorted() && stateDelays.first == 0 && stateDelays.last! >= 1 && stateDelays.last! <= 5
+      && stateDelays.count <= 4,
+      "P10: a state change is read back at once and up to a few seconds after, at most 4 times")
+
+// P10 between the fixed read-backs: RunningBoard puts its own limit back later, with
+// no app state change (media starting in an existing child, a state update of the app while it stays
+// in front), and publishes a state update for that child just before or just after it writes. A timed
+// model of one child: every write of RunningBoard's 3072 MB must be undone within 1.5 s.
+let rbDelays = SiteModeMemory.runningBoardUpdateCheckDelays
+check(rbDelays == rbDelays.sorted() && rbDelays.first == 0 && rbDelays.last! >= 0.5 && rbDelays.last! <= 2 && rbDelays.count <= 3,
+      "P10: a RunningBoard update of a child is read back at once and up to 2 s after, at most 3 times")
+check(SiteModeMemory.limitCheckDelays(after: .childStarted) == childDelays
+      && SiteModeMemory.limitCheckDelays(after: .appStateChanged) == stateDelays
+      && SiteModeMemory.limitCheckDelays(after: .runningBoardUpdate) == rbDelays,
+      "P10: each event has its own read-backs")
+
+/// One child, want 993 MB. `writes`: (time RunningBoard writes 3072 MB, update published this many s after the write
+/// (negative: before)). Returns the longest time the limit stayed wrong after a write (s), within `horizon`.
+func longestWrong(policy: (SiteModeMemory.LimitCheckEvent) -> [TimeInterval], writes: [(TimeInterval, TimeInterval)],
+                  appStateChanges: [TimeInterval], horizon: TimeInterval) -> TimeInterval {
+    enum Event { case write, update, appState, check }
+    var events: [(TimeInterval, Event)] = [(0, .update)]  // the first update comes when the watch starts
+    for delay in policy(.childStarted) { events.append((delay, .check)) }
+    for (time, updateOffset) in writes {
+        events.append((time, .write))
+        events.append((time + updateOffset, .update))
+    }
+    for time in appStateChanges { events.append((time, .appState)) }
+    var limit = 993
+    var wrongSince: TimeInterval? = nil
+    var longest: TimeInterval = 0
+    var index = 0
+    while true {
+        events.sort { $0.0 < $1.0 }
+        guard index < events.count, events[index].0 <= horizon else { break }
+        let (time, event) = events[index]
+        index += 1
+        switch event {
+        case .write:
+            limit = 3072
+            if wrongSince == nil { wrongSince = time }
+        case .update:
+            for delay in policy(.runningBoardUpdate) { events.append((time + delay, .check)) }
+        case .appState:
+            for delay in policy(.appStateChanged) { events.append((time + delay, .check)) }
+        case .check:
+            if limit != 993 {
+                limit = 993
+                longest = max(longest, time - (wrongSince ?? time))
+                wrongSince = nil
+            }
+        }
+    }
+    if let since = wrongSince { longest = max(longest, horizon - since) }
+    return longest
+}
+let laterWrites: [(TimeInterval, TimeInterval)] = [(30, 0.004), (300, -0.05), (301.5, 0.2), (900, 0.9)]
+let fixed = longestWrong(policy: SiteModeMemory.limitCheckDelays(after:), writes: laterWrites, appStateChanges: [], horizon: 1200)
+check(fixed <= 1.5, String(format: "P10: RunningBoard's later writes (+30 s, +5 min, +15 min) are undone within 1.5 s (longest %.2f s)", fixed))
+let before = longestWrong(policy: { event in event == .runningBoardUpdate ? [] : SiteModeMemory.limitCheckDelays(after: event) },
+                          writes: laterWrites, appStateChanges: [], horizon: 1200)
+check(before > 60, String(format: "P10: the same model with the fixed read-backs only leaves the limit wrong (%.0f s)", before))
+let withState = longestWrong(policy: SiteModeMemory.limitCheckDelays(after:), writes: [(10, 0.3), (10.2, -0.1)], appStateChanges: [10], horizon: 60)
+check(withState <= 1.5, String(format: "P10: a write together with an app state change is undone within 1.5 s (%.2f s)", withState))
 
 // A2.
 check((1...5).allSatisfy(SiteModeMemory.keepsHistoryPicture) && !SiteModeMemory.keepsHistoryPicture(distance: 6)

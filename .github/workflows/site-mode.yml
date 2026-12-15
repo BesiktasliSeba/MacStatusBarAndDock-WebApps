@@ -4,7 +4,7 @@ name: Build site mode app layer
 on:
   workflow_dispatch:
   push:
-    branches: [site-mode, wa1-memory-cuts, wa2-shared-engine]
+    branches: [site-mode, wa1-memory-cuts, wa1b-memory-targets, wa1c-review-fixes, wa2-shared-engine, wa2b-review-fixes]
     paths-ignore: ['**.md']
 
 permissions:

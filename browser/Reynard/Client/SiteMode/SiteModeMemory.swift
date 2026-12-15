@@ -75,6 +75,14 @@ nonisolated enum SiteModeMemory {
         Pref(name: "gfx.canvas.accelerated.reserve-empty-cache", value: .int(16), cut: "P9 smaller canvas cache"),
         Pref(name: "toolkit.telemetry.enabled", value: .bool(false), cut: "Telemetry off"),
         Pref(name: "datareporting.healthreport.uploadEnabled", value: .bool(false), cut: "Telemetry off"),
+        // Besides the site, the engine's defaults asked Mozilla's update server (aus5) for system add-ons of a
+        // desktop "Darwin_aarch64" build and fetched add-on metadata (services.addons). A web app has no add-ons
+        // and the engine is updated only by its own delivery, so these are off. Kept on purpose: DNS over HTTPS
+        // (Reynard's own setting, with its canary lookups and the region lookup DoHConfig waits for), the
+        // connectivity checks it uses, and Remote Settings (certificate revocation, intermediates, tracking protection lists).
+        Pref(name: "extensions.systemAddon.update.enabled", value: .bool(false), cut: "No system add-on or add-on update traffic"),
+        Pref(name: "extensions.getAddons.cache.enabled", value: .bool(false), cut: "No system add-on or add-on update traffic"),
+        Pref(name: "extensions.update.enabled", value: .bool(false), cut: "No system add-on or add-on update traffic"),
     ]
 
     static let defaultPrefsFileName = "0-webapps.js"
@@ -118,16 +126,123 @@ nonisolated enum SiteModeMemory {
 
     /// The memory limit for a Gecko child process, in MB. Reynard sets 75 % of the iPad's
     /// memory for every child; in site mode a content process gets min(1.5 GB, 25 %), the
-    /// GPU process min(768 MB, 12.5 %) and every other child 256 MB.
+    /// GPU process 12.5 % between 384 and 768 MB and every other child 256 MB. The GPU
+    /// process's floor: a heavy page's GPU process measured 240 to 295 MB on a 12.9-inch
+    /// screen, more than an eighth of a 2 GB iPad.
     static func jetsamLimitMB(processType: String, physicalMemoryMB: Int) -> Int {
         switch processType {
         case "tab":
             return min(1536, physicalMemoryMB / 4)
         case "gpu":
-            return min(768, physicalMemoryMB / 8)
+            return min(768, max(384, physicalMemoryMB / 8))
         default:
             return 256
         }
+    }
+
+    // MARK: - P10: the limit stays after RunningBoard
+
+    /// The engine's children are app extensions (the Helper), and iPadOS's RunningBoard keeps
+    /// every app extension's memory limit itself. It applies its own value from the
+    /// extension's point in iPadOS's jetsam table (the Helper's point has no limit of its
+    /// own there, so the process default applies: with the Helper's increased memory
+    /// entitlement that is about 75 % of the iPad's memory) when it takes a new child into
+    /// its care and when it updates the child's state with the app's (active, inactive,
+    /// background). That can be after the engine reported the child, so a limit set once at
+    /// the report does not last. Site mode therefore follows each child's RunningBoard state
+    /// (RunningBoard's process monitor for that child) and reads the child's limit back, setting
+    /// it again, right after every update RunningBoard publishes for it, so that each time
+    /// RunningBoard puts its own value back (a new state of the app, media starting in that
+    /// child, a focus change) the child's limit is set again within about a second. The
+    /// fixed read-backs after the report and after each app state change and memory warning
+    /// stay as a second net, for an iPad whose RunningBoard does not offer the monitor.
+    /// Nothing runs between those times: updates come only when a state changes.
+
+    /// A child's limits as the kernel reports them, in MB.
+    nonisolated struct JetsamLimits: Equatable {
+        let active: Int
+        let inactive: Int
+    }
+
+    /// What happens to a child after its limits were read back.
+    nonisolated enum ChildLimitAction: Equatable {
+        /// It has site mode's limit.
+        case keep
+        /// It has another limit (RunningBoard's), or the kernel did not say: set it again.
+        case set
+        /// The number is no longer one of this app's engine children (the child ended, or
+        /// the number now belongs to another process): it is no longer followed.
+        case forget
+    }
+
+    /// Read-backs after the engine reports a new child, in seconds after the report.
+    static let childCheckDelays: [TimeInterval] = [0.25, 0.5, 1, 2, 4, 8]
+
+    /// Read-backs after each app state change and memory warning, in seconds after it.
+    static let stateChangeCheckDelays: [TimeInterval] = [0, 0.5, 2]
+
+    /// Read-backs after RunningBoard published a new state for a child, in seconds after it:
+    /// at once, and twice more because RunningBoard may set the limit just after it publishes.
+    static let runningBoardUpdateCheckDelays: [TimeInterval] = [0, 0.25, 1]
+
+    /// What makes site mode read the children's limits back.
+    nonisolated enum LimitCheckEvent: Equatable {
+        /// The engine reported a new child (all children are read back).
+        case childStarted
+        /// The app changed state or had a memory warning (all children are read back).
+        case appStateChanged
+        /// RunningBoard published a new state for one child (that child is read back).
+        case runningBoardUpdate
+    }
+
+    /// The read-backs after `event`, in seconds after it.
+    static func limitCheckDelays(after event: LimitCheckEvent) -> [TimeInterval] {
+        switch event {
+        case .childStarted: return childCheckDelays
+        case .appStateChanged: return stateChangeCheckDelays
+        case .runningBoardUpdate: return runningBoardUpdateCheckDelays
+        }
+    }
+
+    /// What to do with a child that should have `wantMB`. `executablePath` is the kernel's
+    /// path of the process now holding the number (nil when there is none); only a process
+    /// inside the app's own `PlugIns` folder is touched, so a reused number is left alone.
+    static func childLimitAction(wantMB: Int, current: JetsamLimits?, executablePath: String?,
+                                 plugInsPath: String) -> ChildLimitAction {
+        guard let executablePath, isInside(executablePath, folder: plugInsPath) else {
+            return .forget
+        }
+        guard let current else {
+            return .set
+        }
+        return current.active == wantMB && current.inactive == wantMB ? .keep : .set
+    }
+
+    /// Whether `path` lies inside `folder` (both real paths, as the kernel reports them).
+    /// A leading "/private" is ignored on both, since the kernel and Foundation differ there.
+    static func isInside(_ path: String, folder: String) -> Bool {
+        let inner = withoutPrivatePrefix(path)
+        var outer = withoutPrivatePrefix(folder)
+        guard outer.hasPrefix("/"), outer.count > 1 else {
+            return false
+        }
+        if !outer.hasSuffix("/") {
+            outer += "/"
+        }
+        guard inner.hasPrefix(outer) else {
+            return false
+        }
+        let rest = inner.dropFirst(outer.count)
+        return !rest.isEmpty && !rest.split(separator: "/", omittingEmptySubsequences: false).contains {
+            $0 == ".." || $0 == "." || $0.isEmpty
+        }
+    }
+
+    static func withoutPrivatePrefix(_ path: String) -> String {
+        for top in ["/private/var/", "/private/preboot/", "/private/tmp/"] where path.hasPrefix(top) {
+            return String(path.dropFirst("/private".count))
+        }
+        return path
     }
 
     // MARK: - A2: pictures in the history
