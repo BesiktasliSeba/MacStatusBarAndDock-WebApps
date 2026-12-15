@@ -640,7 +640,12 @@ final class TabManagerImplementation: NSObject, TabManager {
     
     func createInitialTab() {
         if let siteMode = SiteMode.current {
-            // A site app opens at its start page every time, like an installed web app.
+            // A site app opens at its start page, like an installed web app, unless its previous
+            // process ended while the app was hidden (unloaded by MacStatusBar&Dock, or ended by
+            // iPadOS for memory): then its page comes back where it was (SiteModeUnload).
+            if SiteModeUnload.shared.previousProcessEndedHidden, restoreSiteModePage() {
+                return
+            }
             let index = addTab(selecting: true, windowId: nil, at: nil, isPrivate: false)
             browse(to: siteMode.startURL.absoluteString, in: regularTabs[index])
             return
@@ -1755,6 +1760,41 @@ extension TabManagerImplementation {
             return
         }
         browse(to: address, in: tab)
+    }
+    
+    /// The site's page as the previous process saved it: its address, history, scroll position and
+    /// form fields (Reynard's saved session of the first regular tab, which in site mode is the site
+    /// itself). Windows the site had opened over it do not come back. NO when nothing usable was
+    /// saved; the start page opens then.
+    fileprivate func restoreSiteModePage() -> Bool {
+        guard regularTabs.isEmpty, privateTabs.isEmpty,
+              let saved = store.currentSnapshot().regularTabs.first,
+              let savedURL = restoredURL(from: saved.url),
+              let url = URL(string: savedURL), URLUtils.isWebURL(url) else {
+            return false
+        }
+        let tab = Tab(
+            id: saved.id,
+            session: createSession(tabID: saved.id, url: savedURL, windowId: nil, isPrivate: false, opening: .manual),
+            title: saved.title,
+            url: savedURL,
+            createdAt: saved.createdAt,
+            favicon: cachedFavicon(for: savedURL),
+            thumbnail: nil,
+            isMuted: saved.isMuted,
+            isPrivate: false
+        )
+        prepareRestoration(serializedSessionState: saved.tabSessionState, fallbackURL: savedURL, for: tab)
+        if tab.state.restoreState == .none {
+            return false
+        }
+        tab.state.navigationState = sessionManager.restoreNavigation(for: tab.id)
+        regularTabs = [tab]
+        selectedRegularTabIndex = 0
+        selectedTabMode = .regular
+        delegate?.tabManagerDidChangeTabs(self)
+        selectTab(at: 0, mode: .regular)
+        return true
     }
     
     /// Closes a window over the site. A site app always keeps its site: if no regular tab is

@@ -18,6 +18,7 @@
 #import <sys/wait.h>
 #import <os/log.h>
 #import <dlfcn.h>
+#include <notify.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -154,6 +155,27 @@ void stopProcessStateWatch(id _Nullable watch) {
     if ([watch respondsToSelector:invalidate]) {
         ((void (*)(id, SEL))objc_msgSend)(watch, invalidate);
     }
+}
+
+void publishNotifyState(NSString *name, uint64_t state, NSString *_Nullable changedName) {
+    static NSMutableDictionary<NSString *, NSNumber *> *tokens;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        tokens = [NSMutableDictionary dictionary];
+    });
+    if (name.length == 0) return;
+    @synchronized (tokens) {
+        NSNumber *known = tokens[name];
+        int token = 0;
+        if (known) {
+            token = known.intValue;
+        } else {
+            if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return;
+            tokens[name] = @(token);
+        }
+        if (notify_set_state(token, state) != NOTIFY_STATUS_OK) return;
+    }
+    if (changedName.length) notify_post(changedName.UTF8String);
 }
 
 NSString *_Nullable executablePathForPID(pid_t pid) {

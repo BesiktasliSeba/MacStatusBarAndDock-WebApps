@@ -18,6 +18,7 @@ import os
 /// - A4: when the app stays visible but not in front (another window is) for 5 minutes, the
 ///   engine is asked once to free memory. A hidden app does not need it: the engine frees
 ///   memory itself when the app goes to the background.
+/// - L3b: the app's part of MacStatusBar&Dock's background unloading (SiteModeUnload).
 final class SiteModeMemoryController: NSObject {
     static let shared = SiteModeMemoryController()
 
@@ -31,6 +32,7 @@ final class SiteModeMemoryController: NSObject {
         if let directory = SiteModeMemory.profilesDirectory() {
             SiteModeMemory.writeUserPrefs(profilesDirectory: directory)
         }
+        SiteModeUnload.shared.start()
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(handleChildProcessNotification(_:)),

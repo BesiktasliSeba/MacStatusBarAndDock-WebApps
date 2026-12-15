@@ -26,6 +26,10 @@ NSString *_Nullable executablePathForPID(pid_t pid);
 /// offer it); `stopProcessStateWatch` ends it. Added in the MacStatusBarAndDock-WebApps fork for site mode.
 id _Nullable startProcessStateWatch(pid_t pid, dispatch_queue_t queue, void (^handler)(BOOL exited));
 void stopProcessStateWatch(id _Nullable watch);
+/// Publishes `state` as the 64-bit state of the Darwin notification `name` (kept registered for the
+/// process's life, so the state stays readable by others), then posts `changedName` when given.
+/// Added in the MacStatusBarAndDock-WebApps fork for site mode (SiteModeUnload).
+void publishNotifyState(NSString *name, uint64_t state, NSString *_Nullable changedName);
 int spawnRoot(NSString *path, NSArray<NSString *> *args);
 
 NS_ASSUME_NONNULL_END

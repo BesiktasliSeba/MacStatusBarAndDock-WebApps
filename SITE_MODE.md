@@ -19,7 +19,8 @@ Site mode turns this app into one website's own app, for the web apps of the Mac
 
 - `StartURL` (required): an http or https URL. The app opens it at every launch.
 - `Scope` (optional): URL prefixes that belong to the app. A URL is in scope when its scheme, host and port match an entry and its path starts with the entry's path. `*.` before a host also matches its subdomains. Without `Scope`, the scope is the start URL's origin. The start URL's origin is always in scope.
-- `BlockTrackers` (optional): `standard` or `strict`, the app's own default for Enhanced Tracking Protection. Without it the default is Reynard's (Standard). A choice made in the app's Settings still wins.
+- `BlockTrackers` (optional): `standard`, `strict` or `off`, the app's own Enhanced Tracking Protection. Without it the default is Reynard's (Standard). A value that changed since the app's last launch replaces an earlier choice made in the app's Settings; otherwise that choice wins, so the newest choice always counts.
+- `KeepRunning` (optional, a boolean): the app is never unloaded while it is hidden (see Background unloading).
 - `DebugPages` (optional, for test copies only): `true` adds about:memory (Command-Option-Shift-M) and about:processes (Command-Option-Shift-P) to the File menu. They open in a window over the site. A site app made for use should not have this key.
 
 The default scope is narrow on purpose. Whoever writes the keys should usually give the site and its subdomains, for example `https://example.com/` and `https://*.example.com/` for a start URL on `www.example.com`, so that the site's own sign-in, file and media hosts stay in the app (see Known limits).
@@ -56,6 +57,15 @@ Each site app is one site, so site mode leaves out what a browser keeps for many
 - **No Reader View**, so its extension and the process it runs in never start.
 - **Pictures.** No tab pictures (there is no tab overview). The pictures that back and forward swipes show are drawn at half the display's scale, and only the 5 nearest pages on each side keep theirs.
 - **A window left in the back.** When the app stays visible but not in front (another window is) for 5 minutes, the engine is asked once to free memory, the way it does when the app goes to the background. This goes through a method of the engine's app delegate (`handleForegroundTransition:`); when an engine does not have it, nothing happens.
+
+## Background unloading
+
+The tweak ends a web app that stayed hidden for a while (10, 20 or 30 minutes, by the iPad's memory), and hidden web apps least recently used first when iPadOS warns that memory runs short. The app's side:
+
+- **Its state.** The app publishes a 64-bit state under the Darwin notification name `com.besiktasliseba.msbd.webapp.state.<bundle ID>` and posts `com.besiktasliseba.msbd.webapp.statechanged` after each change: when it starts, goes to the background, comes back, and when media playback or a download starts or ends. Bits 0-7 are flags (1: the state is valid, 2: hidden, 4: `KeepRunning` on, 8: media playing, 16: a download running), bits 8-31 the app's process ID, bits 32-63 the time it was hidden in seconds since 1970. `SiteModeUnloadState.swift` holds the format and `tools/sitemode/test-unloadstate.sh` tests it. An app that publishes no valid state is never unloaded.
+- **Not now.** `KeepRunning`, media playing and a running download each keep the app from being unloaded. The tweak also never unloads an app with a window on screen.
+- **Back where it was.** Reynard saves the page's session (address, history, scroll position and form fields) when the app leaves the front. When the app goes to the background it notes the time in its own defaults and removes the note when it comes back. A note found at launch means the previous process ended while the app was hidden, unloaded or ended by iPadOS for memory: the site's page then opens from its saved session instead of the start page. Windows the site had opened over it do not come back, and neither does what a page kept only in memory (text typed into a page that does not keep it in a form field, a live connection). The same happens when the app is quit from the App Switcher while it is hidden.
+- Nothing of this runs on a timer in the app.
 
 ## Known limits
 

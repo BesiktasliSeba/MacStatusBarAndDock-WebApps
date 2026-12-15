@@ -23,6 +23,8 @@ import UIKit
 ///         </array>
 ///         <key>BlockTrackers</key>
 ///         <string>strict</string>
+///         <key>KeepRunning</key>
+///         <true/>
 ///     </dict>
 ///
 /// `Scope` is optional; without it the scope is the start URL's origin. Each entry is a URL
@@ -30,8 +32,12 @@ import UIKit
 /// `*.` before a host also matches its subdomains. The app's name comes from the bundle
 /// (CFBundleDisplayName) and its icon from the bundle's icon keys.
 ///
-/// `BlockTrackers` is optional: "standard" (Reynard's default) or "strict", the app's own
-/// default for Enhanced Tracking Protection; the person's choice in the app's settings wins.
+/// `BlockTrackers` is optional: "standard" (Reynard's default), "strict" or "off", the app's own
+/// Enhanced Tracking Protection. A value that changed since the app's last launch replaces the
+/// person's earlier choice in the app's settings; otherwise that choice wins (the newest wins).
+///
+/// `KeepRunning` (a boolean, optional) keeps the app running while it is hidden: MacStatusBar&Dock
+/// never unloads it (SiteModeUnload).
 ///
 /// `DebugPages` (a boolean) is for test copies only and is never written by
 /// MacStatusBar&Dock's tool: it adds about:memory and about:processes to the File menu.
@@ -121,8 +127,10 @@ nonisolated struct SiteMode {
     let startURL: URL
     let scope: [ScopeRule]
     let appName: String
-    /// "standard" or "strict", or nil (Reynard's own default).
+    /// "standard", "strict" or "off", or nil (Reynard's own default).
     let blockTrackers: String?
+    /// Never unloaded while hidden (SiteModeUnload).
+    let keepRunning: Bool
     /// Test copies only: about:memory and about:processes in the File menu.
     let debugPages: Bool
 
@@ -145,7 +153,8 @@ nonisolated struct SiteMode {
         self.startURL = startURL
         self.scope = scope
         let trackers = siteMode["BlockTrackers"] as? String
-        self.blockTrackers = trackers == "standard" || trackers == "strict" ? trackers : nil
+        self.blockTrackers = trackers == "standard" || trackers == "strict" || trackers == "off" ? trackers : nil
+        self.keepRunning = siteMode["KeepRunning"] as? Bool ?? false
         self.debugPages = siteMode["DebugPages"] as? Bool ?? false
         self.appName = (infoDictionary?["CFBundleDisplayName"] as? String)
         ?? (infoDictionary?["CFBundleName"] as? String)

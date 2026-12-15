@@ -147,7 +147,7 @@ final class BrowserPreferences {
             
             // Tracking Protection
             // Site mode (MacStatusBarAndDock-WebApps fork): the app's Block Trackers key is the
-            // default; the person's own choice in the app's settings still wins.
+            // default (see below for a key that changed).
             key("TrackingProtection", "enhancedTrackingProtectionLevel"): SiteMode.current?.blockTrackers ?? TrackingProtectionLevel.standard.rawValue,
             key("TrackingProtection", "strictBaselineAllowListEnabled"): true,
             key("TrackingProtection", "strictConvenienceAllowListEnabled"): false,
@@ -161,6 +161,17 @@ final class BrowserPreferences {
             key("TrackingProtection", "customSuspectedFingerprinterScope"): CustomBlockingScope.privateOnly.rawValue,
             key("TrackingProtection", "globalPrivacyControlEnabled"): false,
         ])
+        
+        // Site mode (MacStatusBarAndDock-WebApps fork): a Block Trackers key that changed since the
+        // last launch (MacStatusBar&Dock's Settings wrote a new one) replaces the person's earlier
+        // choice in the app's settings; until it changes again, that choice wins. The newest wins.
+        if let blockTrackers = SiteMode.current?.blockTrackers {
+            let seenKey = key("SiteMode", "blockTrackersSeen")
+            if UserDefaults.standard.string(forKey: seenKey) != blockTrackers {
+                UserDefaults.standard.set(blockTrackers, forKey: key("TrackingProtection", "enhancedTrackingProtectionLevel"))
+                UserDefaults.standard.set(blockTrackers, forKey: seenKey)
+            }
+        }
     }
     
     func bool(forSetting setting: String, key name: String) -> Bool {

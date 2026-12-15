@@ -208,6 +208,12 @@ final class DownloadStore: NSObject {
     private var hasUnviewedCompletedDownloads = false
     private var nextWebExtensionDownloadID = 1
     
+    /// Whether a download is running. Site mode (MacStatusBarAndDock-WebApps fork): a web app with a
+    /// running download is not unloaded (SiteModeUnload). Not on `stateQueue`.
+    var hasActiveDownloads: Bool {
+        return stateQueue.sync { !activeDownloads.isEmpty }
+    }
+    
     // MARK: - Lifecycle
     
     override init() {
