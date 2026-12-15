@@ -282,14 +282,21 @@ nonisolated struct SiteMode {
 
     /// Reynard reloads a page whose content process was killed. A page that gets it killed at
     /// every load (WebAssembly without the signing it needs, for example) would then reload
-    /// about once a second for ever. After `killLoopLimit` kills of one tab's page within
-    /// `killLoopInterval`, site mode stops reloading it and shows the page's error, with Try Again.
+    /// about once a second for ever. After `killLoopLimit` kills of one tab's page with less than
+    /// `killLoopQuiet` between one kill and the next, site mode stops reloading it and shows the
+    /// page's error, with Try Again. A sliding 30 s window missed slower loops: a heavy page
+    /// killed every 16-30 s on a 2 GB iPad never had 3 kills inside one window and reloaded for
+    /// ever. The count now starts again only after the page stayed alive
+    /// for `killLoopQuiet`.
     static let killLoopLimit = 3
-    static let killLoopInterval: TimeInterval = 30
+    static let killLoopQuiet: TimeInterval = 120
 
     /// Adds a kill at `now` to a tab's recent kills and tells whether its page may reload.
     static func reloadsAfterKill(at now: Date, recentKills: inout [Date]) -> Bool {
-        recentKills = recentKills.filter { now.timeIntervalSince($0) < killLoopInterval } + [now]
+        if let last = recentKills.last, now.timeIntervalSince(last) >= killLoopQuiet {
+            recentKills.removeAll()
+        }
+        recentKills.append(now)
         return recentKills.count < killLoopLimit
     }
 

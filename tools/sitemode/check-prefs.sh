@@ -9,7 +9,8 @@
 #     is read last (mobile.js turns dom.ipc.processPrelaunch.enabled on);
 #   - the Swift logic test (test-memory.sh): 0-webapps.js is SiteModeMemory's own text;
 #   - the layout test (tests/layout-test.sh): check-layout.sh tells a copy that reads
-#     site mode's 0-webapps.js from one that would miss it.
+#     site mode's 0-webapps.js from one that would miss it;
+#   - the crash-loop breaker's logic test (test-killloop.sh).
 
 set -eu
 
@@ -50,4 +51,5 @@ done
 
 "$SCRIPT_DIR/test-memory.sh" || status=1
 "$SCRIPT_DIR/tests/layout-test.sh" || status=1
+"$SCRIPT_DIR/test-killloop.sh" || status=1
 exit "$status"

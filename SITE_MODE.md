@@ -39,7 +39,7 @@ The default scope is narrow on purpose. Whoever writes the keys should usually g
 - **A slim bar** appears only while a window over the site (a popup the site opened, or a tab an add-on opened) or a page outside the scope is showing. It names the page's host. Its button closes that window, or goes back to the start page.
 - **Library and Settings.** The Library shows Downloads and Settings only, as a sheet (there is no sidebar on iPad either). Its links open in the browser, About links to this fork's source, and clearing open tabs returns to the start page.
 - **Menus and keyboard shortcuts** are the site's: Print, Open in Browser, Copy Link, Downloads and Settings; Back, Forward and Home; Reload and zoom. Browser commands (tabs, address bar, history and bookmark lists, reader, sidebar, Find in Page, Find Selection) are removed. Link and image menus offer Open Link in Browser and Open Image in Browser, and link previews are off. Links on error pages open in the browser.
-- **No reload loop.** When a page's content process is killed, Reynard reloads the page. In site mode the third kill of one page's process within 30 seconds shows Page Stopped Working with Try Again instead.
+- **No reload loop.** When a page's content process is killed, Reynard reloads the page. In site mode the third kill of one page's process with less than 2 minutes between kills shows Page Stopped Working with Try Again instead.
 - **The updater is off.** A site app never checks for or offers Reynard updates.
 - **Its own name.** Text that would name Reynard shows the app's `CFBundleDisplayName` instead, including untitled print jobs and data exports. Credit lines that name Minh Ton keep Reynard's name. Settings call the website mode Desktop or Mobile, not Firefox.
 
@@ -84,5 +84,5 @@ Site mode builds like Reynard (see Building in the README). `tools/sitemode/` al
 2. `tools/sitemode/stage-engine.sh` downloads the release's TrollStore package named in `engine.lock`, checks its sha256 and stages its engine and the two Gecko headers the app layer needs.
 3. `tools/release/build-app.sh --no-signing` and `tools/release/create-ipa.sh --trollstore`, as for Reynard.
 4. `tools/sitemode/check-build.sh` compares the result with the official package: libraries, engine symbols, entitlements and version.
-5. `tools/sitemode/check-prefs.sh` checks the memory prefs against the official engine: every name known to it, `0-webapps.js` read after its own defaults files, and the Mac test of `SiteModeMemory.swift` (`tools/sitemode/test-memory.sh`; `--write` writes `0-webapps.js` from the code).
+5. `tools/sitemode/check-prefs.sh` checks the memory prefs against the official engine: every name known to it, `0-webapps.js` read after its own defaults files, the Mac test of `SiteModeMemory.swift` (`tools/sitemode/test-memory.sh`; `--write` writes `0-webapps.js` from the code), the engine-reuse layout test (`tools/sitemode/tests/layout-test.sh`), and the crash-loop breaker test (`tools/sitemode/test-killloop.sh`).
 6. `tools/sitemode/collect-app-layer.sh` packs the app layer without the engine, with `engine-defaults/0-webapps.js`.
