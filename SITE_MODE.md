@@ -31,7 +31,8 @@ The default scope is narrow on purpose. Whoever writes the keys should usually g
 - **Standalone display mode.** Pages see `display-mode: standalone`, as for an installed web app.
 - **Links.**
   - Pages in scope load in the app.
-  - A link the person follows from the site to another site opens in Reynard when it is installed (`reynard://open?url=`), otherwise in the default browser. So do links opened in the background (Command-click).
+  - A link the person follows from the site to another site goes to the browser. So do links opened in the background (Command-click), links from the context menu and Open in Browser. The app hands the URL to the system as it is and does not choose a browser itself.
+  - With MacStatusBar&Dock, SpringBoard opens such a link in Reynard when Reynard is installed and starts (`reynard://open?url=`), otherwise in the default browser (Safari). If Reynard cannot start, the link opens in the default browser instead of being lost, and later links go straight there until SpringBoard restarts or Reynard is installed again.
   - Redirects and scripted navigations stay in the app, so sign-in flows that pass through an identity provider work. Sign-in requests (OAuth 2.0, OpenID Connect, SAML, WS-Federation) also stay.
   - Every window the site opens with `window.open()` (a sign-in window, a payment window, or a blank window it fills in) opens in the app, over the site, and keeps every page it loads.
   - A link with `target="_blank"` also opens a window first, because the engine asks for both kinds of window the same way. The window's first load decides: when it is a link the person followed to another site, the link opens in the browser and the window closes again, so the window can show for a moment.

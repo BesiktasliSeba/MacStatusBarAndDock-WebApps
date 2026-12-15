@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import os
 import GeckoView
 import UIKit
 
@@ -251,32 +252,29 @@ nonisolated struct SiteMode {
 
     // MARK: - Leaving The Site
 
-    /// Opens the URL in Reynard when it is installed, else in the system's default browser.
+    /// Hands the URL to the system as it is: a web URL goes to the default browser's route. With MacStatusBar&Dock,
+    /// SpringBoard takes a web link a site app hands on and opens it in Reynard when Reynard is installed and starts,
+    /// otherwise in the default browser. SpringBoard decides because only it can see whether Reynard really started
+    /// (an app that cannot start still counts as opened here). Other schemes (mailto:, tel:) go to their own apps.
     @MainActor
     func openOutside(_ url: URL) {
-        guard !Self.bundleClaims(scheme: "reynard"),
-              let encodedURL = url.absoluteString.addingPercentEncoding(
-                withAllowedCharacters: CharacterSet(charactersIn: "-._~").union(.alphanumerics)
-              ),
-              let reynardURL = URL(string: "reynard://open?url=\(encodedURL)") else {
-            Self.openInDefaultBrowser(url)
+        // A site app must not claim the URL's scheme; if it does, never hand a link back to itself.
+        guard let scheme = url.scheme, !Self.bundleClaims(scheme: scheme) else {
+            Self.logLink("leaving the site: not handed on (no scheme, or this app claims it)%{public}@", "")
             return
         }
-
-        UIApplication.shared.open(reynardURL, options: [:]) { opened in
+        // The host only (or the scheme for other URLs): never the path or the query.
+        let shown = (Self.isWebURL(url) ? url.host : scheme) ?? ""
+        Self.logLink("leaving the site: %{public}@ handed to the system", shown)
+        UIApplication.shared.open(url, options: [:]) { opened in
             if !opened {
-                Self.openInDefaultBrowser(url)
+                Self.logLink("leaving the site: the system did not open %{public}@", shown)
             }
         }
     }
 
-    @MainActor
-    private static func openInDefaultBrowser(_ url: URL) {
-        // A site app must not claim web URLs; if it does, never hand a link back to itself.
-        guard let scheme = url.scheme, !bundleClaims(scheme: scheme) else {
-            return
-        }
-        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+    private static func logLink(_ message: StaticString, _ shown: String) {
+        os_log(message, log: OSLog(subsystem: "SiteMode", category: "links"), type: .default, shown as NSString)
     }
 
     private static func bundleClaims(scheme: String) -> Bool {
