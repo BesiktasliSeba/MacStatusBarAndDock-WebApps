@@ -204,5 +204,8 @@ int spawnRoot(NSString *path, NSArray<NSString *> *args) {
         }
     } while (!WIFEXITED(status) && !WIFSIGNALED(status));
     
+    // A helper ended by a signal (jetsam under memory pressure, for example) did not do its work:
+    // WEXITSTATUS of that status is 0, which read as success. Report it as the shell does.
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
     return WEXITSTATUS(status);
 }

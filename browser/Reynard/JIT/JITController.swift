@@ -20,6 +20,12 @@ final class JITController {
     private(set) var isJITLessModeActive = false
     private var pendingFailureAction: (() -> Void)?
     private let preflightTimeoutSeconds: Int = 5
+    // The ptrace route (TrollStore, jailbreak) has its answer in the root helper's exit status: the
+    // helper attaches, waits 0.1 s and detaches. Under memory pressure (a 2 GB iPad with other apps
+    // running) starting it alone can take seconds; a 5 s verdict there turned JIT off for the whole
+    // app run although the attach succeeded a moment later. On that route the timer
+    // only guards against a helper that never returns.
+    private let ptraceHangGuardSeconds: Int = 30
     private let failurePresentationRetryLimit = 12
     
     private init() {}
@@ -204,7 +210,8 @@ final class JITController {
         }
         
         preflightWatchdogs[pid] = watchdog
-        watchdogQueue.asyncAfter(deadline: .now() + .seconds(preflightTimeoutSeconds), execute: watchdog)
+        let seconds = usePtraceJIT() ? ptraceHangGuardSeconds : preflightTimeoutSeconds
+        watchdogQueue.asyncAfter(deadline: .now() + .seconds(seconds), execute: watchdog)
     }
     
     private func cancelPreflightWatchdog(for pid: Int32) {

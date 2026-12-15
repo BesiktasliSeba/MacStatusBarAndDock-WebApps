@@ -4,7 +4,7 @@ name: Build site mode app layer
 on:
   workflow_dispatch:
   push:
-    branches: [site-mode, wa1-memory-cuts, wa1b-memory-targets, wa1c-review-fixes]
+    branches: [site-mode, wa1-memory-cuts, wa1b-memory-targets, wa1c-review-fixes, wa1d-jit-watchdog]
     paths-ignore: ['**.md']
 
 permissions:
@@ -20,6 +20,9 @@ jobs:
     name: App layer on the official engine
     runs-on: macos-26-intel
     timeout-minutes: 60
+    outputs:
+      app_layer_sha256: ${{ steps.collect.outputs.sha256 }}
+      app_layer_bytes: ${{ steps.collect.outputs.bytes }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -94,6 +97,7 @@ jobs:
         run: ./tools/sitemode/check-build.sh
 
       - name: Collect the app layer
+        id: collect
         run: ./tools/sitemode/collect-app-layer.sh
 
       - name: Upload the app layer
@@ -103,3 +107,13 @@ jobs:
           path: dist/site-mode/site-mode-app-layer-*.zip
           if-no-files-found: error
           retention-days: 30
+
+  digest:
+    if: ${{ github.repository == 'BesiktasliSeba/MacStatusBarAndDock-WebApps' }}
+    needs: build
+    name: "App layer sha256 ${{ needs.build.outputs.app_layer_sha256 }} (${{ needs.build.outputs.app_layer_bytes }} B)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Print app layer sha256
+        run: echo "${{ needs.build.outputs.app_layer_sha256 }}  site-mode-app-layer.zip (${{ needs.build.outputs.app_layer_bytes }} B)"

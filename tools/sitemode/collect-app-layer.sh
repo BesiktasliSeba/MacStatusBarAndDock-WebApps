@@ -33,4 +33,11 @@ git -C "$ROOT_DIR" rev-parse HEAD > "$LAYER/BUILT_COMMIT"
 	done > MANIFEST.sha256
 	zip -qry "$OUT/site-mode-app-layer-$ENGINE_TAG.zip" Reynard.app engine-defaults MANIFEST.sha256 engine.lock BUILT_COMMIT
 )
-du -sh "$LAYER/Reynard.app" "$OUT/site-mode-app-layer-$ENGINE_TAG.zip"
+ZIP_FILE="$OUT/site-mode-app-layer-$ENGINE_TAG.zip"
+ZIP_SHA256="$(shasum -a 256 "$ZIP_FILE" | awk '{print $1}')"
+ZIP_BYTES="$(wc -c < "$ZIP_FILE" | tr -d ' ')"
+du -sh "$LAYER/Reynard.app" "$ZIP_FILE"
+printf '%s  %s (%s bytes)\n' "$ZIP_SHA256" "site-mode-app-layer-$ENGINE_TAG.zip" "$ZIP_BYTES"
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+	printf 'sha256=%s\nbytes=%s\n' "$ZIP_SHA256" "$ZIP_BYTES" >> "$GITHUB_OUTPUT"
+fi
