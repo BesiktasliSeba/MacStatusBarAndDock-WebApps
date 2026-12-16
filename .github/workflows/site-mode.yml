@@ -85,7 +85,17 @@ jobs:
           echo "ErrorList.h is the file Gecko's generator writes."
 
       - name: Install packaging dependencies
-        run: brew install ldid
+        # ldid is built from source on this runner, and its automake tarball comes from ftp.gnu.org,
+        # which at times does not answer the runners. The tarball is fetched from GNU's mirrors first;
+        # Homebrew still checks its sha256.
+        run: |
+          src="$(brew --cache -s automake)"
+          mkdir -p "$(dirname "$src")"
+          for mirror in https://ftpmirror.gnu.org/automake https://mirrors.kernel.org/gnu/automake; do
+            [ -s "$src" ] && break
+            curl -fsSL --retry 2 --connect-timeout 15 -o "$src" "$mirror/${src##*--}" || rm -f "$src"
+          done
+          brew install ldid
 
       - name: Build app
         run: ./tools/release/build-app.sh --no-signing
