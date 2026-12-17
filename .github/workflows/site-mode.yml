@@ -4,7 +4,7 @@ name: Build site mode app layer
 on:
   workflow_dispatch:
   push:
-    branches: [site-mode, wa1-memory-cuts, wa1b-memory-targets, wa1c-review-fixes, wa1d-jit-watchdog, wa4-unload-block, wa4-links-browser, wa1c-arms]
+    branches: [site-mode, wa1-memory-cuts, wa1b-memory-targets, wa1c-review-fixes, wa1d-jit-watchdog, wa4-unload-block, wa4-links-browser, wa1c-arms, wa5-reynard-0251]
     paths-ignore: ['**.md']
 
 permissions:
@@ -30,29 +30,41 @@ jobs:
           fetch-depth: 0
           submodules: false
 
+      # Reynard's own releases use Xcode 27.2 on a runner of their own; GitHub's macOS 26 images end
+      # at Xcode 26.6. The app layer only needs the engine's exports (check-build.sh compares them).
       - name: Set up Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: '26.6'
-
-      - name: Initialize the idevice submodule
-        run: git submodule update --init --recursive support/idevice
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
 
-      - name: Restore idevice build cache
+      - name: Hash dependency toolchain for cache
+        id: toolchain
+        run: |
+          hash=$({
+            rustc -Vv
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-build-version
+          } | shasum -a 256 | cut -d ' ' -f 1)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached third-party dependencies
+        id: deps
         uses: actions/cache@v4
         with:
           path: |
-            support/idevice/target
-            browser/Reynard/JIT/RPPairing/libidevice_ffi.a
-          key: site-mode-idevice-${{ runner.arch }}-${{ hashFiles('support/idevice/Cargo.lock', 'tools/development/build-idevice.sh') }}
+            browser/Reynard/ThirdParty/idevice/libidevice_ffi.a
+            browser/Reynard/ThirdParty/ZIPFoundation/libZIPFoundation.a
+            browser/Reynard/ThirdParty/ZIPFoundation/ZIPFoundation.swiftmodule
+          key: site-mode-deps-${{ runner.arch }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('tools/development/build-deps.sh') }}
 
-      - name: Build idevice support library
-        run: ./tools/development/build-idevice.sh
+      - name: Compile third-party dependencies (idevice, ZIPFoundation)
+        if: ${{ steps.deps.outputs.cache-hit != 'true' }}
+        run: ./tools/development/build-deps.sh
 
       - name: Restore the official engine
         uses: actions/cache@v4

@@ -49,7 +49,7 @@ The default scope is narrow on purpose. Whoever writes the keys should usually g
 
 Each site app is one site, so site mode leaves out what a browser keeps for many tabs:
 
-- **Engine prefs.** No spare content process; networking in the app's own process instead of a separate socket process; one content process for the site; a smaller painted area above and below the screen; fewer spare compositor surfaces and smaller compositor tiles; at most 64 MB of decoded images, which expire after 30 seconds; two pages kept for Back; an 8 MB memory cache; a smaller canvas cache; media decoded in the site's own content process (no separate media decoder or utility process); slower growth of the JavaScript heap; a smaller font word cache; telemetry off; no system add-on or add-on update checks (without them the engine asked Mozilla's update server for desktop system add-ons and fetched add-on details, though a web app has no add-ons). DNS over HTTPS (Reynard's own setting, with its region lookup), the connectivity checks and Remote Settings (certificate revocation, tracking protection lists) stay on. The list is in `SiteModeMemory.swift`. It reaches the engine three ways, so it applies however the engine is installed:
+- **Engine prefs.** No spare content process; one content process for the site; a smaller painted area above and below the screen; fewer spare compositor surfaces and smaller compositor tiles; at most 64 MB of decoded images, which expire after 30 seconds; two pages kept for Back; an 8 MB memory cache; a smaller canvas cache; media decoded in the site's own content process (no separate media decoder or utility process); slower growth of the JavaScript heap; a smaller font word cache; telemetry off; no system add-on or add-on update checks (without them the engine asked Mozilla's update server for desktop system add-ons and fetched add-on details, though a web app has no add-ons). DNS over HTTPS (Reynard's own setting, with its region lookup), the connectivity checks and Remote Settings (certificate revocation, tracking protection lists) stay on. Networking runs in the app's own process without a pref: since Gecko 162 there is no separate socket process. The list is in `SiteModeMemory.swift`. It reaches the engine three ways, so it applies however the engine is installed:
   - `tools/sitemode/0-webapps.js`, for the engine's `GeckoView.framework/Frameworks/defaults/pref/` folder where the tweak unpacks the engine itself. Gecko reads that folder's files in reverse alphabetical order and the last file wins, so the name sorts before the engine's own `mobile.js`;
   - `user.js` in each of the app's profiles, written at every launch before the engine starts;
   - the same values as runtime defaults at launch, for the first launch, before the app has a profile.
@@ -83,6 +83,7 @@ Site mode decides from what the engine reports about each load:
 - `PlugIns/Reynard Helper.appex` with the bundle ID `<app ID>.Helper`. The folder name is fixed in the engine.
 - No `CFBundleURLTypes` and no `OpenIn.appex`, so the site app never claims web links or appears in share sheets.
 - No `UIRequiresFullScreen`, so the app can be used in windows.
+- `UIApplicationSupportsMultipleScenes` off: a site app has one window (Reynard's own multiple windows, since 0.23, stay off in site mode).
 - `UTImportedTypeDeclarations` (Firefox Add-on Package) can be removed: a site app does not install add-ons from files.
 - The same entitlements as Reynard's TrollStore build, with the app's own `application-identifier`.
 - On a Dopamine jailbreak, the app and its Helper signed with `jb.pmap_cs.custom_trust` set to `PMAP_CS_APP_STORE`, as TrollStore Lite signs apps. Without it they run as first-party binaries, and iPadOS 18.5 kills the Helper (`EXC_GUARD` in `thread_set_exception_ports`) when a page uses WebAssembly. The engine's own binaries can stay as the release signs them.
@@ -92,7 +93,7 @@ Site mode decides from what the engine reports about each load:
 
 Site mode builds like Reynard (see Building in the README). `tools/sitemode/` also builds the app layer against the engine of an official Reynard release, without building Gecko. The source must be at that release's commit (`engine.lock`).
 
-1. `tools/development/build-idevice.sh`, as for Reynard.
+1. `tools/development/build-deps.sh` (idevice and ZIPFoundation), as for Reynard.
 2. `tools/sitemode/stage-engine.sh` downloads the release's TrollStore package named in `engine.lock`, checks its sha256 and stages its engine and the two Gecko headers the app layer needs.
 3. `tools/release/build-app.sh --no-signing` and `tools/release/create-ipa.sh --trollstore`, as for Reynard.
 4. `tools/sitemode/check-build.sh` compares the result with the official package: libraries, engine symbols, entitlements and version.

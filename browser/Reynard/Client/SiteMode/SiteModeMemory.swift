@@ -58,10 +58,10 @@ nonisolated enum SiteModeMemory {
         let cut: String
     }
 
-    /// The cuts P1-P9 and P11-P14, telemetry off, and no add-on update traffic.
+    /// The cuts P1 and P3-P9, P11-P14, telemetry off, and no add-on update traffic. (P2, networking in the
+    /// parent, is no pref any more: Gecko 162 has no socket process, so networking always runs in the parent.)
     static let prefs: [Pref] = [
         Pref(name: "dom.ipc.processPrelaunch.enabled", value: .bool(false), cut: "P1 no spare content process"),
-        Pref(name: "network.process.enabled", value: .bool(false), cut: "P2 networking in the parent, no socket process"),
         Pref(name: "fission.webContentIsolationStrategy", value: .int(2), cut: "P3 one content process for the app's site"),
         Pref(name: "dom.ipc.processCount", value: .int(1), cut: "P3 one content process for the app's site"),
         Pref(name: "apz.y_stationary_size_multiplier", value: .float("1.5"), cut: "P4 smaller painted area around the screen"),

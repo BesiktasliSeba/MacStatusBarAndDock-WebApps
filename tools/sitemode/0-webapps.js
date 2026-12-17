@@ -2,8 +2,6 @@
 // Written by MacStatusBar&Dock's web apps (site mode); see SiteModeMemory.swift.
 // P1 no spare content process
 pref("dom.ipc.processPrelaunch.enabled", false);
-// P2 networking in the parent, no socket process
-pref("network.process.enabled", false);
 // P3 one content process for the app's site
 pref("fission.webContentIsolationStrategy", 2);
 pref("dom.ipc.processCount", 1);

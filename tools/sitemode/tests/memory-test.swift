@@ -33,7 +33,6 @@ check(name.lexicographicallyPrecedes(Array("PdfJsDefaultPrefs.js".utf8)) && name
 // The cuts' values.
 let expected: [String: String] = [
     "dom.ipc.processPrelaunch.enabled": "false",
-    "network.process.enabled": "false",
     "fission.webContentIsolationStrategy": "2",
     "dom.ipc.processCount": "1",
     "apz.y_stationary_size_multiplier": "\"1.5\"",
@@ -61,7 +60,7 @@ let expected: [String: String] = [
 ]
 let names = SiteModeMemory.prefs.map(\.name)
 check(Set(names).count == names.count, "each pref is listed once")
-check(Set(names) == Set(expected.keys), "the prefs are P1-P9, P11-P14, telemetry off and add-on update traffic off, nothing else")
+check(Set(names) == Set(expected.keys), "the prefs are P1, P3-P9, P11-P14, telemetry off and add-on update traffic off, nothing else")
 
 // Engine traffic that is not the site: a 10-minute network log capture saw aus5.mozilla.org (system add-on update,
 // ProductAddonChecker) and services.addons.mozilla.org (add-on metadata, AddonRepository) at +31 s: both off in the file.
@@ -82,7 +81,7 @@ check(SiteModeMemory.defaultPrefsFile.components(separatedBy: "\n").filter { $0.
       "both files carry every pref, as pref() and user_pref() lines")
 check(SiteModeMemory.runtimeDefaults["apz.y_skate_size_multiplier"] as? String == "1.5"
       && SiteModeMemory.runtimeDefaults["dom.ipc.processCount"] as? Int == 1
-      && SiteModeMemory.runtimeDefaults["network.process.enabled"] as? Bool == false
+      && SiteModeMemory.runtimeDefaults["dom.ipc.processPrelaunch.enabled"] as? Bool == false
       && SiteModeMemory.runtimeDefaults.count == names.count,
       "the runtime defaults: floats as strings, ints, booleans")
 
