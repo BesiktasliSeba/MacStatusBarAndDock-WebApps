@@ -334,6 +334,11 @@ final class TabManager: NSObject {
             return
         }
         
+        if SiteMode.isEnabled {
+            createSiteModeInitialTab(restoringPage: true)
+            return
+        }
+        
         let didRestoreTabs = restoreTabsIfNeeded(windowID: startup.windowID)
         
         switch Prefs.HomepageSettings.openingScreen {
@@ -573,6 +578,28 @@ final class TabManager: NSObject {
         newTab.sessionHandler.scheduleFaviconUpdate()
         persistState()
         
+        if SiteMode.isEnabled {
+            // The window's first navigation tells a followed link from a script's window.open().
+            newTab.state.siteModeOpeningURL = uri
+            // No tab strip here: the window the site opened shows over the site. GeckoView opens
+            // the new session right after this returns; selecting it before that would make
+            // recoverSelectedSessionIfNeeded() replace it and cut the popup off from its opener.
+            DispatchQueue.main.async { [weak self, weak newTab] in
+                guard let self,
+                      let newTab,
+                      self.index(of: newTab) != nil else {
+                    return
+                }
+                guard newSession.isOpen() else {
+                    // With no tab strip, a window that never opened could not be reached.
+                    self.closeSiteModeWindow(newTab.id)
+                    return
+                }
+                self.selectTab(newTab)
+            }
+            return newSession
+        }
+        
         if target != .background {
             selectWithAnimation(newTab)
         }
@@ -668,7 +695,11 @@ final class TabManager: NSObject {
             opening: opening ?? .immediate(windowID: windowId),
             delegates: sessionDelegates(for: handler)
         )
-        readerMode.registerMessageHandlers(for: session)
+        // Site mode (MacStatusBarAndDock-WebApps fork, A1): no Reader View, so its extension
+        // and the process it runs in are never started.
+        if !SiteMode.isEnabled {
+            readerMode.registerMessageHandlers(for: session)
+        }
         
         return session
     }
@@ -995,6 +1026,12 @@ final class TabManager: NSObject {
             return
         }
         
+        var recoverAutomatically = recoverAutomatically
+        if recoverAutomatically, SiteMode.isEnabled {
+            // A page killed again and again shows its error page instead of reloading for ever.
+            recoverAutomatically = SiteMode.reloadsAfterKill(at: Date(), recentKills: &tab.state.siteModeRecentKills)
+        }
+        
         let didTerminateSelectedTab = selectedTab?.session === session
         suspend(tab)
         
@@ -1273,6 +1310,166 @@ final class TabManager: NSObject {
             }
             
             setMuted(true, for: tab.id)
+        }
+    }
+}
+
+// MARK: - Site Mode
+
+extension TabManager {
+    /// In site mode the first regular tab is the site itself. Every other tab is a window over
+    /// it: a popup the site opened, or a tab an add-on opened.
+    func isSiteModeWindow(_ tab: Tab) -> Bool {
+        return tab.state.openerTabID != nil || regularTabs.first !== tab
+    }
+    
+    /// A site app opens at its start page, like an installed web app, unless its previous
+    /// process ended while the app was hidden (unloaded by MacStatusBar&Dock, or ended by
+    /// iPadOS for memory): then, at launch (`restoringPage`), its page comes back where it was
+    /// (SiteModeUnload). Later calls (a cleared or closed site) always open the start page.
+    func createSiteModeInitialTab(restoringPage: Bool = false) {
+        guard let siteMode = SiteMode.current else {
+            return
+        }
+        if restoringPage, SiteModeUnload.shared.previousProcessEndedHidden, restoreSiteModePage() {
+            return
+        }
+        let tab = createTab(selecting: true, mode: .regular)
+        browse(to: siteMode.startURL.absoluteString, in: tab)
+    }
+    
+    /// Test copies only (SiteMode `DebugPages`, never written by MacStatusBar&Dock's tool):
+    /// about:memory or about:processes in a window over the site.
+    func openSiteModeDebugPage(_ address: String) {
+        guard SiteMode.current?.debugPages == true,
+              SiteMode.debugPageAddresses.contains(address) else {
+            return
+        }
+        let tab = createTab(selecting: true, mode: .regular)
+        browse(to: address, in: tab)
+    }
+    
+    /// The site's page as the previous process saved it: its address, history, scroll position and
+    /// form fields (Reynard's saved session of the window's first regular tab, which in site mode is
+    /// the site itself). Windows the site had opened over it do not come back. NO when nothing
+    /// usable was saved; the start page opens then.
+    private func restoreSiteModePage() -> Bool {
+        guard regularTabs.isEmpty, privateTabs.isEmpty,
+              let windowID,
+              let saved = store.snapshot(forWindow: windowID).regularTabs.first,
+              let savedURL = URLUtils.restorableURL(from: saved.url),
+              URLUtils.isWebURL(savedURL) else {
+            return false
+        }
+        let tab = makeRestoredTab(from: saved, isPrivate: false)
+        guard tab.state.restoreState != .none else {
+            return false
+        }
+        tab.state.openerTabID = nil
+        regularTabList.restore([tab], selectedTabID: tab.id)
+        selectedTabMode = .regular
+        if sessionManager.isForeground {
+            restoreTabIfNeeded(tab)
+            sessionManager.open(tab.session)
+        }
+        delegate?.tabManagerDidChangeTabs(self)
+        selectTab(tab)
+        return true
+    }
+    
+    /// Closes a window over the site. A site app always keeps its site: if no regular tab is
+    /// left, the start page opens again.
+    func closeSiteModeWindow(_ tabID: UUID) {
+        if let tab = self.tab(withID: tabID) {
+            removeTab(tab, behavior: .recent)
+        }
+        if regularTabs.isEmpty {
+            createSiteModeInitialTab()
+        }
+    }
+    
+    /// window.close(): it closes a window over the site, never the site itself.
+    func handleSiteModeCloseRequest(for tab: Tab) {
+        if isSiteModeWindow(tab) {
+            closeSiteModeWindow(tab.id)
+        } else {
+            reopenSiteModeSite(tab)
+        }
+    }
+    
+    /// The site's own page closed itself, so the engine has already marked its window closed.
+    /// The site opens again at its start page in a new session, as at launch, unless it did
+    /// so a moment ago (SiteMode.reopensAfterClose). The session is replaced the way a killed
+    /// tab's is. (A running download no longer holds the page: since Reynard 0.24 downloads
+    /// stream through the download manager, which fetches again if the page's stream closes.)
+    private func reopenSiteModeSite(_ tab: Tab) {
+        guard let siteMode = SiteMode.current,
+              SiteMode.reopensAfterClose(at: Date(), lastReopen: &tab.state.siteModeReopenedAt) else {
+            return
+        }
+        sessionManager.close(tab.session)
+        tab.state.restoreState = .pendingURL(siteMode.startURL.absoluteString)
+        // A session opens only in the foreground; otherwise applicationDidBecomeActive() opens it.
+        if selectedTab === tab, sessionManager.isForeground {
+            selectTab(tab)
+        }
+    }
+    
+    /// Site mode's answer for a top-level load, or nil to keep Reynard's own handling.
+    ///
+    /// Gecko asks about a load in the current window twice: first through onPreNavigation,
+    /// where isUserInitiatedNavigation means a link the person followed, then through
+    /// onLoadRequest, where it only means a user gesture. Links leave the app only from the
+    /// first, so a sign-in button that moves the page by script stays in the app.
+    ///
+    /// A new window is asked about through onLoadRequest in the window that opens it, the same
+    /// way for window.open() and for a link with target="_blank", so it always opens. Its first
+    /// onPreNavigation then still carries the followed link: a link to another site goes to the
+    /// browser and its window closes again.
+    func siteModeDecision(
+        for request: LoadRequest,
+        in session: GeckoSession,
+        isPreNavigation: Bool
+    ) -> AllowOrDeny? {
+        guard let siteMode = SiteMode.current else {
+            return nil
+        }
+        if !isPreNavigation && request.target == .current {
+            guard let url = URL(string: request.uri), URLUtils.isWebURL(url) else {
+                return nil
+            }
+            return .allow
+        }
+        
+        let tab = self.tab(for: session)
+        var place = SiteMode.Place.site
+        if let tab, isSiteModeWindow(tab) {
+            place = .window
+            if isPreNavigation, let openingURL = tab.state.siteModeOpeningURL {
+                // Only the window's first navigation can be the link that opened it.
+                tab.state.siteModeOpeningURL = nil
+                if openingURL == request.uri {
+                    place = .newWindow
+                }
+            }
+        }
+        
+        switch siteMode.navigation(for: request, in: place, pageURL: tab?.url) {
+        case nil:
+            return nil
+        case .stay:
+            return .allow
+        case .openOutside(let url):
+            Task { @MainActor in
+                siteMode.openOutside(url)
+            }
+            if place == .newWindow, let tabID = tab?.id {
+                // The window was opened only for this link.
+                DispatchQueue.main.async { [weak self] in
+                    self?.closeSiteModeWindow(tabID)
+                }
+            }
+            return .deny
         }
     }
 }

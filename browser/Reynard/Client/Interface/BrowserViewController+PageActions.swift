@@ -118,6 +118,11 @@ extension BrowserViewController {
                 tab.session.reload()
             }
         case let .openLink(url):
+            if let siteMode = SiteMode.current {
+                // A site app has no tabs: the link opens in the browser.
+                siteMode.openOutside(url)
+                return
+            }
             let tab = tabManager.createTab(selecting: true, target: .afterSelected)
             tabManager.browse(to: url.absoluteString, in: tab)
         case .acceptCertificate, .continueHTTP:

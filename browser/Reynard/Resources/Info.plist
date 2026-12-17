@@ -23,8 +23,10 @@
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
+		<!-- Site mode (MacStatusBarAndDock-WebApps fork): a web app has one window, as with
+		     Reynard 0.22.1; the browser's multiple windows (0.23.1) stay off. -->
 		<key>UIApplicationSupportsMultipleScenes</key>
-		<true/>
+		<false/>
 		<key>UISceneConfigurations</key>
 		<dict>
 			<key>UIWindowSceneSessionRoleApplication</key>

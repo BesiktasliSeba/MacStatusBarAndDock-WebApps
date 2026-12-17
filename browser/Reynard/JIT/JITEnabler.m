@@ -87,8 +87,15 @@
         NSString *helperName = jitHelper.lastPathComponent;
         NSFileManager *fileManager = NSFileManager.defaultManager;
         
+        uint64_t started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         int result = spawnRoot(jitHelper, @[[NSString stringWithFormat:@"%d", pid]]);
-        logger([NSString stringWithFormat:@"%@ result %d", helperName, result]);
+        if (result >= 128) {
+            // Ended by a signal before it answered (jetsam on a busy small iPad): one more try.
+            logger([NSString stringWithFormat:@"%@ ended by signal %d, trying once more", helperName, result - 128]);
+            result = spawnRoot(jitHelper, @[[NSString stringWithFormat:@"%d", pid]]);
+        }
+        logger([NSString stringWithFormat:@"%@ result %d (%llu ms)", helperName, result,
+                (unsigned long long)((clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started) / 1000000)]);
         
         if (result != 0 && result != EACCES && result != ENOENT && result != ENOEXEC && result != 126 && result != 127) {
             // keep existing behavior for non-permission failures

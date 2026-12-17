@@ -281,3 +281,40 @@ extension BrowserViewController {
         return URL(string: urlString)?.host != nil
     }
 }
+
+// MARK: - Site Mode
+
+extension BrowserViewController {
+    @objc func goHomeKeyCommand(_ sender: UICommand) {
+        guard let siteMode = SiteMode.current else {
+            return
+        }
+        exitFullscreenIfNeeded()
+        tabManager.browse(to: siteMode.startURL.absoluteString)
+    }
+    
+    @objc func openInBrowserCommand(_ sender: UICommand) {
+        guard let siteMode = SiteMode.current,
+              let tab = tabManager.selectedTab,
+              let url = tab.shareableURL else {
+            return
+        }
+        siteMode.openOutside(url)
+    }
+    
+    @objc func copyLinkCommand(_ sender: UICommand) {
+        guard let tab = tabManager.selectedTab,
+              let url = tab.shareableURL else {
+            return
+        }
+        UIPasteboard.general.string = url.absoluteString
+    }
+    
+    @objc func showMemoryPageCommand(_ sender: UICommand) {
+        tabManager.openSiteModeDebugPage("about:memory")
+    }
+    
+    @objc func showProcessesPageCommand(_ sender: UICommand) {
+        tabManager.openSiteModeDebugPage("about:processes")
+    }
+}

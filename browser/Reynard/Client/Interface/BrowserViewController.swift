@@ -78,6 +78,7 @@ final class BrowserViewController: UIViewController {
     let tabOverview = TabOverview()
     let contentView = ContentView()
     lazy var browserChrome = BrowserChrome()
+    private lazy var siteModeBar = SiteModeBar()
     var tabBar: TabBar { return browserChrome.tabBar }
     
     private(set) lazy var toolbarController = ToolbarController(
@@ -281,7 +282,7 @@ final class BrowserViewController: UIViewController {
         let showsHomepage = tabManager.selectedTab.map(homepageOverlayCoordinator.isHomepageTab) ?? false
         toolbarController.updateLayout(
             chromeMode: browserLayout.chromeMode,
-            isToolbarEnabled: !isShowingFullscreenMedia,
+            isToolbarEnabled: !isShowingFullscreenMedia && !SiteMode.isEnabled,
             extendsContentBehindToolbar: showsHomepage
         )
         homepageOverlayCoordinator.updateVisibleContentInsets()
@@ -388,6 +389,18 @@ final class BrowserViewController: UIViewController {
             tabOverview.topAnchor.constraint(equalTo: view.topAnchor),
             tabOverview.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+        
+        if SiteMode.isEnabled {
+            siteModeBar.onClose = { [weak self] in
+                self?.closeSiteModeBar()
+            }
+            view.addSubview(siteModeBar)
+            NSLayoutConstraint.activate([
+                siteModeBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                siteModeBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                siteModeBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            ])
+        }
     }
     
     private func configureBrowserChromeActions() {
@@ -688,8 +701,14 @@ final class BrowserViewController: UIViewController {
     }
     
     func applyBrowserLayout(animated: Bool = false) {
+        if SiteMode.isEnabled {
+            updateSiteModeBar()
+        }
+        
         if isShowingFullscreenMedia {
             applyFullscreenLayout()
+        } else if SiteMode.isEnabled {
+            applySiteModeLayout()
         } else {
             switch browserLayout.chromeMode {
             case .phone:
@@ -714,6 +733,56 @@ final class BrowserViewController: UIViewController {
             bottomAnchor: view.bottomAnchor
         )
         tabBar.setVisibility(.hidden, animated: false)
+    }
+    
+    private func applySiteModeLayout() {
+        // Site mode shows only the page, below the status bar and the site mode bar.
+        contentView.applyLayout(
+            ContentView.LayoutState(mode: .standard),
+            topAnchor: siteModeBar.bottomAnchor,
+            bottomAnchor: view.bottomAnchor
+        )
+        tabBar.setVisibility(.hidden, animated: false)
+    }
+    
+    func updateSiteModeBar() {
+        guard let siteMode = SiteMode.current else {
+            return
+        }
+        guard !isShowingFullscreenMedia,
+              let tab = tabManager.selectedTab else {
+            siteModeBar.setMode(.hidden)
+            return
+        }
+        
+        // A load the app starts (the bar's button, Home) decides by where it goes, so the bar
+        // is gone before that page lays itself out.
+        var urlString = tab.url
+        if case let .pending(pendingURL) = tab.state.displayState {
+            urlString = pendingURL
+        }
+        let url = urlString.flatMap { URL(string: $0) }
+        let host = url?.host ?? ""
+        if tabManager.isSiteModeWindow(tab) {
+            siteModeBar.setMode(.popup(host: host))
+        } else if let url, URLUtils.isWebURL(url), !siteMode.contains(url) {
+            siteModeBar.setMode(.outside(host: host))
+        } else {
+            siteModeBar.setMode(.hidden)
+        }
+    }
+    
+    private func closeSiteModeBar() {
+        guard let siteMode = SiteMode.current,
+              let tab = tabManager.selectedTab else {
+            return
+        }
+        
+        if tabManager.isSiteModeWindow(tab) {
+            tabManager.closeSiteModeWindow(tab.id)
+        } else {
+            tabManager.browse(to: siteMode.startURL.absoluteString)
+        }
     }
     
     private func applyPhoneLayout() {
@@ -769,8 +838,10 @@ final class BrowserViewController: UIViewController {
     }
     
     private func applyBrowserChromeLayout(animated: Bool) {
+        // Site mode hides the browser chrome the same way full-screen media does.
+        let hidesBrowserChrome = isShowingFullscreenMedia || SiteMode.isEnabled
         let searchState: BrowserChrome.SearchState
-        if isShowingFullscreenMedia {
+        if hidesBrowserChrome {
             searchState = .inactive
         } else {
             searchState = overlayCoordinator.chromeStateForAddressBarScrollDismissal(layout: browserLayout)
@@ -780,7 +851,7 @@ final class BrowserViewController: UIViewController {
         browserChrome.apply(state: BrowserChrome.State(
             position: browserLayout.chromePosition,
             mode: browserLayout.chromeMode,
-            presentation: isShowingFullscreenMedia
+            presentation: hidesBrowserChrome
             ? .fullscreenMedia
             : (tabOverview.isPresented ? .tabOverview : .browsing),
             search: searchState,
@@ -794,6 +865,14 @@ final class BrowserViewController: UIViewController {
     }
     
     private func resolveBrowserLayout() -> BrowserLayout {
+        if SiteMode.isEnabled {
+            return BrowserLayout.siteMode(
+                interfaceIdiom: traitCollection.userInterfaceIdiom,
+                orientation: currentViewportOrientation(),
+                in: view
+            )
+        }
+        
         return BrowserLayout.resolve(
             interfaceIdiom: traitCollection.userInterfaceIdiom,
             orientation: currentViewportOrientation(),

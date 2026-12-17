@@ -82,7 +82,12 @@ final class BrowserWindowManager {
         for browser in browsers {
             browser.tabManager.removeAllTabs(mode: .regular)
             browser.tabManager.removeAllTabs(mode: .private)
-            browser.tabManager.createTab(selecting: true, mode: .regular)
+            if SiteMode.isEnabled {
+                // A site app starts over at its start page.
+                browser.tabManager.createSiteModeInitialTab()
+            } else {
+                browser.tabManager.createTab(selecting: true, mode: .regular)
+            }
         }
         
         tabStore.removeWindows(

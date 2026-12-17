@@ -151,6 +151,7 @@ extension BrowserViewController: TabManagerDelegate {
                 updatePageActionButtons()
                 homepageOverlayCoordinator.updatePresentation(animated: true)
                 requestHomepageAddressBarFocus()
+                updateSiteModeBar()
             }
             
         case .favicon:

@@ -192,6 +192,12 @@ extension TabSessionHandler: ContentDelegate {
             return
         }
         
+        if SiteMode.isEnabled {
+            // window.close() closes a window over the site, never the site itself.
+            tabManager.handleSiteModeCloseRequest(for: tab)
+            return
+        }
+        
         tabManager.removeTab(tab, behavior: .recent)
     }
     
@@ -321,7 +327,7 @@ extension TabSessionHandler: NavigationDelegate {
         }
         
         let engineURL = url
-        let url = url.map { readerMode.displayedURL(for: $0, in: tab) }
+        let url = SiteMode.isEnabled ? url : url.map { readerMode.displayedURL(for: $0, in: tab) }
         let normalizedURL = url?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let shouldPreserveDisplayedURL = tab.displayedURL != nil
         
@@ -387,10 +393,16 @@ extension TabSessionHandler: NavigationDelegate {
     }
     
     func onLoadRequest(session: GeckoSession, request: LoadRequest) async -> AllowOrDeny {
+        if let decision = tabManager.siteModeDecision(for: request, in: session, isPreNavigation: false) {
+            return decision
+        }
         return await sessionManager.universalLinkManager.decideHandoff(for: request, in: session)
     }
     
     func onPreNavigation(session: GeckoSession, request: LoadRequest) async -> AllowOrDeny {
+        if let decision = tabManager.siteModeDecision(for: request, in: session, isPreNavigation: true) {
+            return decision
+        }
         return await sessionManager.universalLinkManager.decideHandoff(for: request, in: session)
     }
     

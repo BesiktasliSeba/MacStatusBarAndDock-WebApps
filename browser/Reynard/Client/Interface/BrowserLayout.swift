@@ -52,6 +52,16 @@ struct BrowserLayout: Equatable {
         : phone
     }
     
+    /// Site mode (MacStatusBarAndDock-WebApps fork): with no browser chrome, one layout fits every
+    /// window size; the compact one would keep a collapsed toolbar.
+    static func siteMode(
+        interfaceIdiom: UIUserInterfaceIdiom,
+        orientation: ViewportOrientation,
+        in view: UIView
+    ) -> BrowserLayout {
+        return pad(interfaceIdiom: interfaceIdiom, orientation: orientation, isNarrowPadLayout: isNarrowPadLayout(in: view))
+    }
+    
     static func isCompactPadLayout(in view: UIView) -> Bool {
         return windowSize(of: view).width <= UX.compactPadLayoutMaximumWidth
     }

@@ -55,6 +55,12 @@ enum RuntimePreferences {
             ])
         }
         
+        // Site mode (MacStatusBarAndDock-WebApps fork): the memory cuts, also for the first
+        // launch, before the app has a profile with their user.js (SiteModeMemory).
+        if SiteMode.isEnabled {
+            GeckoRuntime.setDefaultPrefs(SiteModeMemory.runtimeDefaults)
+        }
+        
         // HTTPS-only mode
         HTTPSOnlyModePolicyController.applyHTTPSOnlyMode()
         

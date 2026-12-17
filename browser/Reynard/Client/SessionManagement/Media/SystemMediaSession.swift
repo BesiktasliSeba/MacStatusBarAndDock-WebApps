@@ -269,6 +269,10 @@ final class SystemMediaSession: MediaSessionDelegate {
     private func notifyPlaybackStateChanged(for session: GeckoSession) {
         let playbackState = sessionStates[ObjectIdentifier(session)]?.playbackState ?? .none
         notifyPlaybackObservers { $0.systemMediaSessionPlaybackStateDidChange(playbackState, for: session) }
+        if SiteMode.isEnabled {
+            // Site mode (MacStatusBarAndDock-WebApps fork): a web app playing media is not unloaded.
+            SiteModeUnload.shared.setMediaPlaying(sessionStates.values.contains { $0.playbackState == .playing })
+        }
     }
     
     private func notifyPlaybackObservers(_ notify: (SystemMediaSessionPlaybackObserver) -> Void) {

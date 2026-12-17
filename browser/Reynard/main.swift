@@ -83,6 +83,9 @@ if #unavailable(iOS 14.0),
 
 configureSandboxExtension()
 
+// Site mode (MacStatusBarAndDock-WebApps fork): the memory cuts' user.js, before the engine reads it.
+SiteModeMemoryController.shared.start()
+
 _ = NotificationCenter.default.addObserver(forName: Notification.Name("GeckoView.BuildMenu"), object: nil, queue: .main) { notification in
     guard let builder = notification.object as? UIMenuBuilder else { return }
     ApplicationMenuBuilder.build(with: builder)

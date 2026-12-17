@@ -1024,8 +1024,8 @@ final class ContentView: UIView, UIGestureRecognizerDelegate {
         )
     }
     
-    func makeWebThumbnail() -> UIImage? {
-        return webContentView.makeThumbnail()
+    func makeWebThumbnail(scale: CGFloat? = nil) -> UIImage? {
+        return webContentView.makeThumbnail(scale: scale)
     }
     
     // MARK: - Overlay Hosting

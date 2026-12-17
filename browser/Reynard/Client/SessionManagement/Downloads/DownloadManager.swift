@@ -140,6 +140,14 @@ final class DownloadManager {
             makeSummaryLocked(for: initiatorID)
         }
     }
+
+    /// Whether a download is running. Site mode (MacStatusBarAndDock-WebApps fork): a web app with a
+    /// running download is not unloaded (SiteModeUnload). Not on `stateQueue`.
+    var hasActiveDownloads: Bool {
+        stateQueue.sync {
+            !capturedDownloads.isEmpty || fetchDownloads.values.contains { $0.state == .downloading }
+        }
+    }
     
     // MARK: - Starting Downloads
     

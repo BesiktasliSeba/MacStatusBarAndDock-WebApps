@@ -49,6 +49,12 @@ final class TabSessionState {
     var suppressInitialNavigation = true
     var isSuppressingInitialBlankPageLoad = false
     var openerTabID: UUID?
+    /// Site mode: the URL a new window was opened for, until its first navigation.
+    var siteModeOpeningURL: String?
+    /// Site mode: recent kills of this tab's content process (SiteMode.reloadsAfterKill).
+    var siteModeRecentKills: [Date] = []
+    /// Site mode: when the site last opened again after closing itself (SiteMode.reopensAfterClose).
+    var siteModeReopenedAt: Date?
     var navigationState = NavigationAvailability(canGoBack: false, canGoForward: false)
     var preparedNavigationThumbnailURL: String?
     var committedEngineURL: String?

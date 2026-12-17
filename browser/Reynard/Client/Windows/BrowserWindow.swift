@@ -55,6 +55,14 @@ final class BrowserWindow {
         rootViewController.screenOrientationController.screenOrientationChanged(to: interfaceOrientation)
     }
     
+    /// Site mode (MacStatusBarAndDock-WebApps fork): a link to the site opens in the site's own page.
+    func openSiteModeURL(_ url: URL) {
+        DispatchQueue.main.async { [self] in
+            rootViewController.loadViewIfNeeded()
+            browser.tabManager.browse(to: url.absoluteString)
+        }
+    }
+    
     func openExternalURL(_ url: URL) {
         DispatchQueue.main.async { [self] in
             rootViewController.loadViewIfNeeded()
